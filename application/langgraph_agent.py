@@ -1187,13 +1187,6 @@ def _log_prompt_cache_usage(response: AIMessage) -> None:
         )
 
 
-    human_indices = [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
-    if len(human_indices) <= max_turns:
-        return messages
-
-    return messages[human_indices[-max_turns]:]
-
-
 async def call_model(state: State, config):
     conversation_summary = state.get("conversation_summary") or ""
     conversation_summary_through = int(state.get("conversation_summary_through") or 0)
