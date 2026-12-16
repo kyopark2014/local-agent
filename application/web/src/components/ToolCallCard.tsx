@@ -4,7 +4,7 @@ interface Props {
   event: ToolEvent;
 }
 
-function formatToolInput(input: unknown): string {
+export function formatToolInput(input: unknown): string {
   if (input === undefined || input === null) {
     return "(매개변수 없음)";
   }
@@ -18,8 +18,35 @@ function formatToolInput(input: unknown): string {
 }
 
 
+/** Make tool result / info payloads readable across multiple lines. */
+export function formatToolPayload(data: string | undefined): string {
+  if (!data) return "";
+
+  try {
+    const parsed = JSON.parse(data) as unknown;
+    if (Array.isArray(parsed)) {
+      const texts = parsed
+        .filter(
+          (block): block is { type: string; text: string } =>
+            !!block &&
+            typeof block === "object" &&
+            (block as { type?: unknown }).type === "text" &&
+            typeof (block as { text?: unknown }).text === "string",
+        )
+        .map((block) => block.text);
+      if (texts.length > 0) {
+        return texts.join("\n\n");
+      }
+    }
+    return JSON.stringify(parsed, null, 2);
+  } catch {
+    // Python-style repr often embeds literal \n / \t escape sequences.
+    return data.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+  }
+}
+
 /** Prefer explicit skillName, then fall back to get_skill_instructions input. */
-function skillNameFromEvent(event: ToolEvent): string | undefined {
+export function skillNameFromEvent(event: ToolEvent): string | undefined {
   if (event.skillName) return event.skillName;
   if (event.tool !== "get_skill_instructions") return undefined;
   const input = event.input;
