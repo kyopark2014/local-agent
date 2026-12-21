@@ -1908,22 +1908,34 @@ async def create_agent(
         memory_params["env"] = env
         logger.info(f"memory MCP AGENTCORE_USER_ID={user_id}")
 
-    for server_name, params in server_params.items():
-        try:
-            async with MCPAdapter({"mcpServers": {server_name: params}}) as adapter:
-                logger.info(f"MCP client initialized for server: {server_name}")
-                mcp_tools = await adapter.list_tools()
+    if server_params:
+        # Start servers together. Wall time follows the slowest server, not the sum.
+        init_sem = asyncio.Semaphore(_MCP_INIT_CONCURRENCY)
+
+        async def _load_one(server_name: str, params: dict) -> tuple[str, list]:
+            async with init_sem:
+                async with MCPAdapter({"mcpServers": {server_name: params}}) as adapter:
+                    logger.info(f"MCP client initialized for server: {server_name}")
+                    return server_name, await adapter.list_tools()
+
+        load_results = await asyncio.gather(
+            *[_load_one(server_name, params) for server_name, params in server_params.items()],
+            return_exceptions=True,
+        )
+        for server_name, loaded in zip(server_params.keys(), load_results):
+            if isinstance(loaded, Exception):
+                logger.error(f"Failed to load MCP server '{server_name}': {loaded}")
+                if getattr(loaded, "__cause__", None):
+                    logger.error(f"  cause: {loaded.__cause__}")
+                logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
+                continue
+            _name, mcp_tools = loaded
             for tool in mcp_tools:
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
                     tools.append(tool)
                 else:
                     logger.info(f"mcp_tool of {tool.name} already in tools")
-        except Exception as e:
-            logger.error(f"Failed to load MCP server '{server_name}': {e}")
-            if getattr(e, "__cause__", None):
-                logger.error(f"  cause: {e.__cause__}")
-            logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
         
     tools.extend(skill.get_skill_tools())
 
@@ -1960,6 +1972,11 @@ active_mcp_servers = []
 active_skills = []
 current_id = None
 active_session_id = None
+_cached_tools = None
+_cached_system_prompt = None
+_compiled_checkpointer = None
+# Parallel MCP startup. Sequential cold start waits on the slowest server last.
+_MCP_INIT_CONCURRENCY = 6
 
 
 def _notify_stream(notification_queue, message: str) -> None:
@@ -2030,18 +2047,39 @@ async def run_langgraph_agent(
     human_message: HumanMessage | None = None,
 ):
     global app, agent_config, active_mcp_servers, active_skills, current_id, active_session_id
+    global _cached_tools, _cached_system_prompt, _compiled_checkpointer
 
     artifacts = []
     references = []
     session_id = runtime_session_id or _checkpoint_session_id()
 
-    if (
-        app is None
-        or active_mcp_servers != mcp_servers
-        or active_skills != skill_list
-        or current_id != user_id
-        or active_session_id != session_id
-    ):
+    cache_hit = (
+        _cached_tools is not None
+        and active_mcp_servers == mcp_servers
+        and active_skills == skill_list
+        and current_id == user_id
+    )
+    if cache_hit:
+        set_checkpoint_session_id(session_id)
+        active_checkpointer = await ensure_checkpointer()
+        if app is None or _compiled_checkpointer is not active_checkpointer:
+            app = langgraph_agent.buildChatAgentWithHistory(_cached_tools)
+            _compiled_checkpointer = active_checkpointer
+        thread_id = _thread_scope(session_id)
+        agent_config = {
+            "recursion_limit": 500,
+            "configurable": {
+                "thread_id": thread_id,
+                "tools": _cached_tools,
+                "system_prompt": _cached_system_prompt,
+            },
+        }
+        active_session_id = session_id
+        logger.info(
+            f"Reusing cached agent/MCP tools (session={session_id}, "
+            f"mcp_servers={mcp_servers}, skills={skill_list})"
+        )
+    else:
         active_mcp_servers = mcp_servers
         active_skills = skill_list
         current_id = user_id
@@ -2049,6 +2087,10 @@ async def run_langgraph_agent(
         app, agent_config = await create_agent(
             mcp_servers, skill_list, runtime_session_id=session_id
         )
+        configurable = (agent_config or {}).get("configurable") or {}
+        _cached_tools = configurable.get("tools")
+        _cached_system_prompt = configurable.get("system_prompt")
+        _compiled_checkpointer = checkpointer
 
     if app is None:
         logger.error("Failed to create agent - app is None")
