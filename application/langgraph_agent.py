@@ -501,7 +501,8 @@ def bash(command: str) -> str:
 
 def get_builtin_tools() -> list:
     """Return the list of built-in tools for the skill-aware agent."""
-    return [execute_code, write_file, read_file, bash, get_current_time]
+    from web_fetch_tools import WEB_FETCH_TOOLS  # always attached (in-process)
+    return [execute_code, write_file, read_file, bash, get_current_time] + list(WEB_FETCH_TOOLS)
 
 def _assistant_text_content(msg: AIMessage) -> str:
     content = msg.content
