@@ -5,7 +5,6 @@ import traceback
 import boto3
 import os
 from urllib import parse
-from langchain_community.utilities.tavily_search import TavilySearchAPIWrapper
 
 logging.basicConfig(
     level=logging.INFO,  # Default to INFO level
@@ -238,10 +237,8 @@ else:
     )
 
 # Tavily Search API key: prefer config.json, else Secrets Manager
-tavily_api_wrapper = ""
 tavily_key = (config.get("tavily_api_key") or "").strip()
 if tavily_key:
-    tavily_api_wrapper = TavilySearchAPIWrapper(tavily_api_key=tavily_key)
     os.environ["TAVILY_API_KEY"] = tavily_key
 else:
     try:
@@ -254,7 +251,6 @@ else:
             tavily_key = (secret["tavily_api_key"] or "").strip()
 
         if tavily_key:
-            tavily_api_wrapper = TavilySearchAPIWrapper(tavily_api_key=tavily_key)
             os.environ["TAVILY_API_KEY"] = tavily_key
             persist_config_updates({"tavily_api_key": tavily_key})
         else:
