@@ -204,6 +204,9 @@ def _map_sink_event(event: dict[str, Any]) -> dict[str, Any] | None:
     event_type = event.get("type")
     data = event.get("data", "")
 
+    if event_type == "context":
+        return {"type": "context", "data": data}
+
     if event_type == "markdown":
         return {"type": "token", "data": data}
 
@@ -380,6 +383,12 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
                     streamed_text = ""
                     if committed:
                         yield _sse_event(committed)
+                    continue
+                elif mapped["type"] == "context":
+                    # Keep only the latest breakdown so it persists with the message.
+                    tool_events[:] = [e for e in tool_events if e.get("type") != "context"]
+                    tool_events.append(mapped)
+                    yield _sse_event(mapped)
                     continue
                 elif mapped["type"] in ("tool", "tool_result", "info"):
                     if mapped["type"] in ("tool", "tool_result"):

@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { api } from "../api";
 
-import type { ToolEvent } from "../types";
+import type { ContextBreakdown, ToolEvent } from "../types";
 import { AgentActivityStrip } from "./AgentActivityStrip";
 interface AttachedImage {
   url: string;
@@ -26,6 +26,8 @@ interface Props {
   streamEvents?: ToolEvent[];
   /** In-progress assistant text (shows “응답 작성 중” when tools are idle). */
   streamText?: string;
+  /** Latest per-request token breakdown for the running agent. */
+  context?: ContextBreakdown;
 
   onSend: (text: string, files?: string[]) => void;
   onRagUploadComplete?: (message: string) => void;
@@ -48,6 +50,7 @@ export function ChatInput({
   waiting = false,
   streamEvents = [],
   streamText = "",
+  context,
   onSend,
   onRagUploadComplete,
 }: Props) {
@@ -360,6 +363,7 @@ export function ChatInput({
         waiting={waiting}
         streamEvents={streamEvents}
         streamText={streamText}
+        context={context}
       />
       {uploadError && (
         <div className="chat-upload-error" role="alert">

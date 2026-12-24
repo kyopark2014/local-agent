@@ -589,6 +589,7 @@ export default function App() {
               waiting={activeStream.streaming}
               streamEvents={activeStream.streamEvents}
               streamText={activeStream.streamText}
+              context={activeStream.context}
               onSend={handleSend}
               onRagUploadComplete={handleRagUploadComplete}
             />

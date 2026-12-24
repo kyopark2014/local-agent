@@ -2117,7 +2117,16 @@ async def run_langgraph_agent(
             stop_reason = reason
             logger.info(f"[stop_reason] {stop_reason}")
 
-    async for stream in app.astream(inputs, agent_config, stream_mode="messages"):
+    async for _mode, stream in app.astream(
+        inputs, agent_config, stream_mode=["messages", "custom"]
+    ):
+        if _mode == "custom":
+            if isinstance(stream, dict) and stream.get("context_breakdown") and notification_queue is not None:
+                try:
+                    notification_queue.context(stream["context_breakdown"])
+                except Exception:
+                    pass
+            continue
         chunk = stream[0] if isinstance(stream, (list, tuple)) and stream else stream
 
         if isinstance(chunk, AIMessageChunk):
