@@ -85,7 +85,7 @@ def load_config(mcp_type):
     # Display-name aliases (aligned with agentic-work mcp.list)
     if mcp_type == "knowledge base":
         mcp_type = "kb-retriever"
-    elif mcp_type == "aws documentation":
+    elif mcp_type == "aws-document":
         mcp_type = "aws_documentation"
     elif mcp_type == "trade info":
         mcp_type = "trade_info"
