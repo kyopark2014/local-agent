@@ -435,6 +435,8 @@ export default function App() {
         return sortTasks([task, ...prev]);
       });
       skipNextMessageLoadRef.current = true;
+      // dispatchSend checks this ref right after we return, before the effect syncs it.
+      activeTaskIdRef.current = task.id;
       setActiveTaskId(task.id);
       return task.id;
     } catch (err) {
@@ -581,6 +583,7 @@ export default function App() {
           streamText={activeStream.streamText}
           streamEvents={activeStream.streamEvents}
           taskTitle={activeTask?.title ?? "New task"}
+          taskId={selectedTask?.id}
           onMenuClick={handleMenuClick}
             sidebarHidden={!isMobileViewport && sidebarCollapsed}
           footer={

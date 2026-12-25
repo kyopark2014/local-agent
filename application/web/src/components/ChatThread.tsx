@@ -11,6 +11,7 @@ interface Props {
   streamText: string;
   streamEvents: ToolEvent[];
   taskTitle: string;
+  taskId?: string | null;
   onMenuClick?: () => void;
   sidebarHidden?: boolean;
   footer?: ReactNode;
@@ -23,6 +24,7 @@ export function ChatThread({
   streamText,
   streamEvents,
   taskTitle,
+  taskId,
   onMenuClick,
   sidebarHidden = false,
   footer,
@@ -65,8 +67,14 @@ export function ChatThread({
               <p>메뉴에서 Skill, MCP, Model을 설정하고 대화를 시작하세요.</p>
             </div>
           )}
-          {messages.map((m) => (
-            <MessageFromRecord key={m.id} message={m} />
+          {messages.map((m, i) => (
+            <MessageFromRecord
+              key={m.id}
+              message={m}
+              compactTaskId={
+                taskId && !streaming && i === messages.length - 1 ? taskId : undefined
+              }
+            />
           ))}
           {streaming && (
             <>

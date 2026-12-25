@@ -2315,3 +2315,32 @@ def save_to_memory(query, result):
             "memory_enabled=True but AgentCore Memory is disabled; "
             "use memory-manager skill for local MEMORY.md"
         )
+
+
+async def compact_session(runtime_session_id: str) -> dict:
+    """Manual Compact for one task: clear old tool results (no LLM call)."""
+    global app, agent_config, _compiled_checkpointer
+
+    if not runtime_session_id:
+        return {"before": 0, "after": 0, "cleared": 0}
+    if _cached_tools is None:
+        return {"before": 0, "after": 0, "cleared": 0, "idle": True}
+    set_checkpoint_session_id(runtime_session_id)
+    active_checkpointer = await ensure_checkpointer()
+    if app is None or _compiled_checkpointer is not active_checkpointer:
+        app = langgraph_agent.buildChatAgentWithHistory(_cached_tools)
+        _compiled_checkpointer = active_checkpointer
+    cfg = {
+        "recursion_limit": 500,
+        "configurable": {
+            "thread_id": _thread_scope(runtime_session_id),
+            "tools": _cached_tools,
+            "system_prompt": _cached_system_prompt,
+        },
+    }
+    return await langgraph_agent.request_manual_compact(
+        app,
+        cfg,
+        model_id=globals().get("model_id"),
+        model_type=globals().get("model_type"),
+    )

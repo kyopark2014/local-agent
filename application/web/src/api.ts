@@ -51,6 +51,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+export interface CompactResult {
+  before: number;
+  after: number;
+  cleared: number;
+  context_window?: number;
+  breakdown?: {
+    total: number;
+    parts: Record<string, number>;
+    top_tool_results: [string, number][];
+    top_tool_defs: [string, number][];
+  };
+}
+
 export const api = {
   getSession: () => request<{ user_id: string } | null>("/api/session"),
   setSession: (user_id: string) =>
@@ -126,6 +139,18 @@ export const api = {
     }
     uiLog("file:upload complete", data);
     return data;
+  },
+  compactTask: async (
+    taskId: string,
+  ): Promise<CompactResult> => {
+    const res = await fetch(`/api/tasks/${taskId}/compact`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 409 ? "실행 중에는 Compact할 수 없습니다." : "Compact에 실패했습니다.");
+    }
+    return res.json();
   },
   streamChat: async function* (
     taskId: string,
