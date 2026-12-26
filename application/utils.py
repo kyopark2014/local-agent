@@ -126,7 +126,7 @@ def save_favorite_tools(
 def get_initial_tool_defaults() -> tuple[list[str], list[str]]:
     favorite_tools = load_favorite_tools()
     default_skills = favorite_tools.get("SKILL") or []
-    default_mcp_servers = favorite_tools.get("MCP") or []
+    default_mcp_servers = [m for m in (favorite_tools.get("MCP") or []) if str(m).strip().lower() != "memory"]
     return default_skills, default_mcp_servers
 
 config = load_config()

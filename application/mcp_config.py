@@ -255,13 +255,6 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type == "memory":
-        logger.info(
-            "AgentCore Memory MCP is disabled in local-agent; "
-            "use the memory-manager skill instead."
-        )
-        return {}
-    
     elif mcp_type == "outlook":
         secret_name = f"outlook-mcp-user-email"
         secret_value = json.loads(get_secret_value(secret_name))
