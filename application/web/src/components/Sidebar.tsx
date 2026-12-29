@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
+import { BrandTitle } from "./BrandTitle";
 import type { AppConfig, Task } from "../types";
 import { ConfigDrawer } from "./ConfigDrawer";
 import { TaskListItem } from "./TaskListItem";
@@ -221,7 +222,9 @@ export function Sidebar({
                 aria-expanded={brandMenuOpen}
                 onClick={toggleBrandMenu}
               >
-                <span className="brand-menu-label">{projectTitle}</span>
+                <span className="brand-menu-label">
+                  <BrandTitle title={projectTitle} />
+                </span>
                 <ChevronIcon className="brand-menu-chevron" />
               </button>
               {brandMenuOpen && (
