@@ -4,6 +4,8 @@ import json
 import traceback
 import boto3
 import os
+import shutil
+import tempfile
 import unicodedata
 import mimetypes
 from urllib import parse
@@ -175,32 +177,64 @@ def save_session_upload(
     }
 
 
-def load_config():
-    config = None
+_last_good_config: dict = {}
 
-    try: 
+
+def save_config(config: dict) -> None:
+    """Write config.json atomically so readers never see a partial file."""
+    global _last_good_config
+    fd, tmp_path = tempfile.mkstemp(
+        prefix="config.json.", suffix=".tmp", dir=os.path.dirname(config_path)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, config_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    _last_good_config = dict(config)
+
+
+def _default_config() -> dict:
+    config = {
+        "region": boto3.Session().region_name or "us-west-2",
+        "projectName": "local-agent",
+    }
+    try:
+        config["accountId"] = boto3.client("sts").get_caller_identity()["Account"]
+    except Exception as sts_err:
+        logger.warning(f"Could not resolve accountId: {sts_err}")
+    return config
+
+
+def load_config():
+    """Read config.json. A missing file is created; a broken one is kept aside."""
+    global _last_good_config
+
+    try:
         with open(config_path, "r", encoding="utf-8") as f:
             config = json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading config: {e}")
-        config = {}
-
-        projectName = "local-agent"
-        session = boto3.Session()
-        region = session.region_name or "us-west-2"
-        config['region'] = region
-        config['projectName'] = projectName
-        
+        if not isinstance(config, dict):
+            raise ValueError("config.json is not a JSON object")
+        _last_good_config = dict(config)
+        return config
+    except FileNotFoundError:
+        config = dict(_last_good_config) or _default_config()
+        save_config(config)
+        return config
+    except (OSError, ValueError) as e:
+        # Keep a copy: a later save would otherwise destroy what is left.
+        backup_path = f"{config_path}.corrupt"
         try:
-            sts = boto3.client("sts")
-            response = sts.get_caller_identity()
-            config['accountId'] = response["Account"]
-        except Exception as sts_err:
-            logger.warning(f"Could not resolve accountId: {sts_err}")
-        
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2)    
-    return config
+            if os.path.getsize(config_path) > 0:
+                shutil.copy2(config_path, backup_path)
+        except OSError as backup_err:
+            logger.warning(f"Could not back up config.json: {backup_err}")
+        logger.error(f"Error loading config: {e}")
+        return dict(_last_good_config) or _default_config()
 
 
 def load_favorite_tools() -> dict[str, list[str]]:
@@ -256,8 +290,7 @@ if not accountId:
     response = sts.get_caller_identity()
     accountId = response["Account"]
     config['accountId'] = accountId
-    with open(config_path, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
+    save_config(config)
 
 bedrock_region = config.get('region', 'us-west-2')
 logger.info(f"bedrock_region: {bedrock_region}")
@@ -283,8 +316,7 @@ def persist_config_updates(updates):
     if not changed:
         return
     try:
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+        save_config(config)
         logger.info(
             "Saved Secrets Manager values to config.json: %s",
             ", ".join(str(k) for k in updates if updates.get(k)),
@@ -567,8 +599,7 @@ def update_rag_info():
         if not bucket:
             logger.warning("s3_bucket is not configured, skipping data source lookup")
             config['knowledge_base_id'] = kb_id
-            with open(config_path, "w", encoding="utf-8") as f:
-                json.dump(config, f, indent=2, ensure_ascii=False)
+            save_config(config)
             return kb_id, None
 
         response = client.list_data_sources(
@@ -601,8 +632,7 @@ def update_rag_info():
         config['projectName'] = projectName
         if accountId:
             config['accountId'] = accountId
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+        save_config(config)
 
         knowledge_base_id = kb_id
         data_source_id = ds_id

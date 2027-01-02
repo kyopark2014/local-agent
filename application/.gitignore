@@ -2,6 +2,8 @@ __pycache__/
 
 # configuration & local runtime
 config.json
+config.json.*
+!config.json.example
 MEMORY.md
 memory/
 node_modules/

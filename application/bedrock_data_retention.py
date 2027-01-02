@@ -31,8 +31,7 @@ def _get_account_id() -> str:
     sts = boto3.client("sts")
     account_id = sts.get_caller_identity()["Account"]
     config["accountId"] = account_id
-    with open(utils.config_path, "w", encoding="utf-8") as config_file:
-        json.dump(config, config_file, indent=2, ensure_ascii=False)
+    utils.save_config(config)
     return str(account_id)
 
 
@@ -58,8 +57,7 @@ def _record_fable_opt_in(account_id: str) -> None:
         "account_id": account_id,
     }
     try:
-        with open(utils.config_path, "w", encoding="utf-8") as config_file:
-            json.dump(config, config_file, indent=2, ensure_ascii=False)
+        utils.save_config(config)
         logger.info(
             "Recorded Fable data retention opt-in in config.json for account %s",
             account_id,

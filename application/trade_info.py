@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import utils
 import logging
 import sys
 import os
@@ -30,15 +31,7 @@ logger = logging.getLogger("loader")
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
     
-def load_config():
-    config = None
-        
-    with open(config_path, "r", encoding="utf-8") as f:
-        config = json.load(f)
-    
-    return config
-
-config = load_config()
+config = utils.load_config()
 
 region = config.get("region", "ap-northeast-2")
 projectName = config.get("projectName", "es")

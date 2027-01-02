@@ -1433,8 +1433,7 @@ def retrieve(query):
                     knowledge_base_id = new_knowledge_base_id
 
                     config['knowledge_base_id'] = new_knowledge_base_id
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        json.dump(config, f, ensure_ascii=False, indent=4)
+                    utils.save_config(config)
                     
                     logger.info(f"Updated knowledge_base_id to: {new_knowledge_base_id}")
                     updated = True

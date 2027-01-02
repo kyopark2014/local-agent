@@ -107,6 +107,5 @@ def patch_defaults(body: DefaultsPatch):
     )
     if body.default_model is not None:
         config["default_model"] = body.default_model
-    with open(utils.config_path, "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=4)
+    utils.save_config(config)
     return {"ok": True}
