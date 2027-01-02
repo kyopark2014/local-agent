@@ -36,6 +36,10 @@ struct ToolEvent: Identifiable, Codable, Hashable {
     var input: AnyCodable?
     var toolUseId: String?
     var data: String?
+    var mcpServer: String?
+    var skillName: String?
+    /// Epoch milliseconds when the server first saw this call/result.
+    var receivedAt: Double?
 
     var id: String {
         if let toolUseId, !toolUseId.isEmpty {
@@ -53,6 +57,51 @@ struct ToolEvent: Identifiable, Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case type, tool, input, data
         case toolUseId = "toolUseId"
+        case mcpServer, skillName, receivedAt
+    }
+
+    init(
+        type: String,
+        tool: String? = nil,
+        input: AnyCodable? = nil,
+        toolUseId: String? = nil,
+        data: String? = nil,
+        mcpServer: String? = nil,
+        skillName: String? = nil,
+        receivedAt: Double? = nil
+    ) {
+        self.type = type
+        self.tool = tool
+        self.input = input
+        self.toolUseId = toolUseId
+        self.data = data
+        self.mcpServer = mcpServer
+        self.skillName = skillName
+        self.receivedAt = receivedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        tool = try container.decodeIfPresent(String.self, forKey: .tool)
+        input = try container.decodeIfPresent(AnyCodable.self, forKey: .input)
+        toolUseId = try container.decodeIfPresent(String.self, forKey: .toolUseId)
+        data = try decodeFlexibleJSONString(from: container, forKey: .data)
+        mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
+        skillName = try container.decodeIfPresent(String.self, forKey: .skillName)
+        receivedAt = try decodeFlexibleMillis(from: container, forKey: .receivedAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(tool, forKey: .tool)
+        try container.encodeIfPresent(input, forKey: .input)
+        try container.encodeIfPresent(toolUseId, forKey: .toolUseId)
+        try container.encodeIfPresent(data, forKey: .data)
+        try container.encodeIfPresent(mcpServer, forKey: .mcpServer)
+        try container.encodeIfPresent(skillName, forKey: .skillName)
+        try container.encodeIfPresent(receivedAt, forKey: .receivedAt)
     }
 }
 
@@ -133,11 +182,97 @@ struct StreamEvent: Codable {
     var tool: String?
     var input: AnyCodable?
     var toolUseId: String?
+    var mcpServer: String?
+    var skillName: String?
+    var receivedAt: Double?
 
     enum CodingKeys: String, CodingKey {
         case type, data, content, images, tool, input
         case toolEvents = "tool_events"
         case toolUseId = "toolUseId"
+        case mcpServer, skillName, receivedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        data = try decodeFlexibleJSONString(from: container, forKey: .data)
+        content = try container.decodeIfPresent(String.self, forKey: .content)
+        images = try container.decodeIfPresent([String].self, forKey: .images)
+        toolEvents = try container.decodeIfPresent([ToolEvent].self, forKey: .toolEvents)
+        tool = try container.decodeIfPresent(String.self, forKey: .tool)
+        input = try container.decodeIfPresent(AnyCodable.self, forKey: .input)
+        toolUseId = try container.decodeIfPresent(String.self, forKey: .toolUseId)
+        mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
+        skillName = try container.decodeIfPresent(String.self, forKey: .skillName)
+        receivedAt = try decodeFlexibleMillis(from: container, forKey: .receivedAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(data, forKey: .data)
+        try container.encodeIfPresent(content, forKey: .content)
+        try container.encodeIfPresent(images, forKey: .images)
+        try container.encodeIfPresent(toolEvents, forKey: .toolEvents)
+        try container.encodeIfPresent(tool, forKey: .tool)
+        try container.encodeIfPresent(input, forKey: .input)
+        try container.encodeIfPresent(toolUseId, forKey: .toolUseId)
+        try container.encodeIfPresent(mcpServer, forKey: .mcpServer)
+        try container.encodeIfPresent(skillName, forKey: .skillName)
+        try container.encodeIfPresent(receivedAt, forKey: .receivedAt)
+    }
+}
+
+private func decodeFlexibleMillis<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    forKey key: K
+) throws -> Double? {
+    guard container.contains(key) else { return nil }
+    if try container.decodeNil(forKey: key) { return nil }
+    if let value = try? container.decode(Double.self, forKey: key) { return value }
+    if let value = try? container.decode(Int.self, forKey: key) { return Double(value) }
+    if let raw = try? container.decode(String.self, forKey: key), let value = Double(raw) {
+        return value
+    }
+    return nil
+}
+
+/// Decode SSE/tool `data` that may be a string or a JSON object (e.g. context breakdown).
+private func decodeFlexibleJSONString<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    forKey key: K
+) throws -> String? {
+    guard container.contains(key) else { return nil }
+    if try container.decodeNil(forKey: key) { return nil }
+    if let string = try? container.decode(String.self, forKey: key) {
+        return string
+    }
+    let value = try container.decode(AnyCodable.self, forKey: key)
+    return stringifyJSONValue(value.value)
+}
+
+private func stringifyJSONValue(_ value: Any) -> String? {
+    switch value {
+    case is NSNull:
+        return nil
+    case let string as String:
+        return string
+    case let bool as Bool:
+        return bool ? "true" : "false"
+    case let int as Int:
+        return String(int)
+    case let double as Double:
+        return String(double)
+    case let number as NSNumber:
+        return number.stringValue
+    default:
+        guard JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
+              let string = String(data: data, encoding: .utf8) else {
+            return String(describing: value)
+        }
+        return string
     }
 }
 

@@ -21,6 +21,17 @@ final class AppState: ObservableObject {
     @Published var composerBannerIsError: Bool = false
     /// UI zoom factor (⌘+/⌘−). Persisted.
     @Published var uiScale: Double = UserDefaults.standard.object(forKey: "uiScale") as? Double ?? 1.0
+    /// Light/Dark appearance. Default Light, matching the browser setting.
+    @Published var appearance: AppAppearance = .stored {
+        didSet {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "appearance")
+            CodexTheme.appearance = appearance
+        }
+    }
+
+    init() {
+        CodexTheme.appearance = appearance
+    }
 
     struct TaskStreamState {
         var text: String = ""
@@ -304,11 +315,22 @@ final class AppState: ObservableObject {
         pendingAttachments = []
         streamsByTaskId[taskId] = TaskStreamState()
 
+        var sawTerminalEvent = false
         do {
             try await api.streamChat(taskId: taskId, prompt: prompt, files: files) { [weak self] event in
-                Task { @MainActor in
-                    self?.handleStreamEvent(taskId: taskId, event: event)
+                guard let self else { return }
+                if event.type == "done" || event.type == "error" {
+                    sawTerminalEvent = true
                 }
+                self.handleStreamEvent(taskId: taskId, event: event)
+            }
+            // Stream closed without done/error: unlock the composer and reload persisted messages.
+            if !sawTerminalEvent, isStreaming(taskId) {
+                clearStream(taskId)
+                if activeTaskId == taskId {
+                    await loadMessages(for: taskId)
+                }
+                await refreshTasks()
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -343,7 +365,10 @@ final class AppState: ObservableObject {
                         tool: event.tool,
                         input: event.input,
                         toolUseId: event.toolUseId,
-                        data: nil
+                        data: nil,
+                        mcpServer: event.mcpServer,
+                        skillName: event.skillName,
+                        receivedAt: event.receivedAt ?? Date().timeIntervalSince1970 * 1000
                     ),
                     into: &state
                 )
@@ -356,7 +381,10 @@ final class AppState: ObservableObject {
                         tool: event.tool,
                         input: nil,
                         toolUseId: event.toolUseId,
-                        data: event.data
+                        data: event.data,
+                        mcpServer: event.mcpServer,
+                        skillName: event.skillName,
+                        receivedAt: event.receivedAt ?? Date().timeIntervalSince1970 * 1000
                     ),
                     into: &state
                 )
@@ -446,12 +474,22 @@ final class AppState: ObservableObject {
     private func upsertTool(_ event: ToolEvent, into state: inout TaskStreamState) {
         if let id = event.toolUseId,
            let idx = state.events.firstIndex(where: { $0.type == event.type && $0.toolUseId == id }) {
-            state.events[idx] = event
+            var merged = event
+            if merged.receivedAt == nil {
+                merged.receivedAt = state.events[idx].receivedAt
+            } else if let existing = state.events[idx].receivedAt {
+                merged.receivedAt = existing
+            }
+            state.events[idx] = merged
             return
         }
         if event.type == "tool", let name = event.tool,
            let idx = state.events.firstIndex(where: { $0.type == "tool" && $0.tool == name }) {
-            state.events[idx] = event
+            var merged = event
+            if let existing = state.events[idx].receivedAt {
+                merged.receivedAt = existing
+            }
+            state.events[idx] = merged
             return
         }
         state.events.append(event)

@@ -10,12 +10,13 @@ struct LocalAgentApp: App {
                 let scale = appState.uiScale
                 RootView()
                     .environmentObject(appState)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(appState.appearance.colorScheme)
+                    .id(appState.appearance)
                     .frame(
                         width: proxy.size.width / scale,
                         height: proxy.size.height / scale
                     )
-                    .scaleEffect(scale, anchor: .topLeading)
+                    .modifier(ConditionalScaleEffect(scale: scale))
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
             .frame(minWidth: 960, minHeight: 640)
@@ -51,7 +52,21 @@ struct LocalAgentApp: App {
         Settings {
             AppSettingsView()
                 .environmentObject(appState)
-                .frame(width: 420, height: 280)
+                .preferredColorScheme(appState.appearance.colorScheme)
+                .frame(width: 420, height: 360)
+        }
+    }
+}
+
+/// `scaleEffect` breaks native text selection; skip it at 100% zoom.
+private struct ConditionalScaleEffect: ViewModifier {
+    let scale: Double
+
+    func body(content: Content) -> some View {
+        if abs(scale - 1) < 0.001 {
+            content
+        } else {
+            content.scaleEffect(scale, anchor: .topLeading)
         }
     }
 }

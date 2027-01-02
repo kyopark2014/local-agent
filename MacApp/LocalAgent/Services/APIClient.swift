@@ -180,12 +180,12 @@ final class APIClient {
         return try decoder.decode(RagUploadResult.self, from: respData)
     }
 
-    /// Stream chat SSE events. Calls `onEvent` on the cooperative context for each parsed event.
+    /// Stream chat SSE events. Awaits `onEvent` so the UI can finish a turn before returning.
     func streamChat(
         taskId: String,
         prompt: String,
         files: [String],
-        onEvent: @escaping (StreamEvent) -> Void
+        onEvent: @escaping (StreamEvent) async -> Void
     ) async throws {
         let url = baseURL.appendingPathComponent("api/tasks/\(taskId)/chat")
         var request = URLRequest(url: url)
@@ -208,12 +208,16 @@ final class APIClient {
             if line.hasPrefix("data:") {
                 let jsonPart = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
                 if jsonPart.isEmpty { continue }
-                if let data = jsonPart.data(using: .utf8),
-                   let event = try? decoder.decode(StreamEvent.self, from: data) {
-                    onEvent(event)
+                guard let data = jsonPart.data(using: .utf8) else { continue }
+                do {
+                    let event = try decoder.decode(StreamEvent.self, from: data)
+                    await onEvent(event)
                     if event.type == "done" || event.type == "error" {
                         return
                     }
+                } catch {
+                    // Keep reading so a later `done` can still complete the turn.
+                    continue
                 }
             }
         }

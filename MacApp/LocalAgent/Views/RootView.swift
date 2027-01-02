@@ -11,7 +11,7 @@ struct RootView: View {
                 ContentView()
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appState.appearance.colorScheme)
         .background(CodexTheme.canvas)
         .overlay(alignment: .top) {
             if let err = appState.errorMessage {
@@ -44,7 +44,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.6)
+            Color.black.opacity(appState.appearance == .light ? 0.18 : 0.6)
                 .ignoresSafeArea()
 
             VStack(spacing: 16) {
@@ -53,7 +53,7 @@ struct OnboardingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.05, green: 0.05, blue: 0.05))
+        .background(CodexTheme.canvas)
         .onAppear {
             draft = appState.userId
             fieldFocused = true
@@ -64,30 +64,30 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Seyeon")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color(red: 0.93, green: 0.93, blue: 0.93))
+                .foregroundStyle(CodexTheme.textPrimary)
                 .padding(.bottom, 8)
 
             Text("시작하려면 User ID를 입력하세요.")
                 .font(.system(size: 14))
-                .foregroundStyle(Color(red: 0.61, green: 0.61, blue: 0.61))
+                .foregroundStyle(CodexTheme.textSecondary)
                 .padding(.bottom, 16)
 
             TextField("예: user01", text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
-                .foregroundStyle(Color(red: 0.93, green: 0.93, blue: 0.93))
+                .foregroundStyle(CodexTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(red: 0.13, green: 0.13, blue: 0.13))
+                        .fill(CodexTheme.elevated)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
                             fieldFocused
-                                ? Color.white.opacity(0.22)
-                                : Color(red: 0.20, green: 0.20, blue: 0.20),
+                                ? CodexTheme.accent.opacity(0.55)
+                                : CodexTheme.border,
                             lineWidth: 1
                         )
                 )
@@ -108,8 +108,8 @@ struct OnboardingView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(
                                     canContinue
-                                        ? Color(red: 0.063, green: 0.639, blue: 0.498) // #10a37f
-                                        : Color(red: 0.063, green: 0.639, blue: 0.498).opacity(0.45)
+                                        ? CodexTheme.accent
+                                        : CodexTheme.accent.opacity(0.45)
                                 )
                         )
                 }
@@ -123,11 +123,11 @@ struct OnboardingView: View {
         .frame(width: 420)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(red: 0.09, green: 0.09, blue: 0.09)) // #171717
+                .fill(CodexTheme.sidebar)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(red: 0.20, green: 0.20, blue: 0.20), lineWidth: 1)
+                .strokeBorder(CodexTheme.border, lineWidth: 1)
         )
     }
 

@@ -133,6 +133,8 @@ def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]
         tool_use_id = mapped.get("toolUseId")
         for i, existing in enumerate(tool_events):
             if existing.get("type") == mapped["type"] and existing.get("toolUseId") == tool_use_id:
+                if existing.get("receivedAt"):
+                    mapped["receivedAt"] = existing["receivedAt"]
                 tool_events[i] = mapped
                 return
         if mapped["type"] == "tool":
@@ -141,6 +143,8 @@ def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]
                 for i in range(len(tool_events) - 1, -1, -1):
                     existing = tool_events[i]
                     if existing.get("type") == "tool" and existing.get("tool") == tool_name:
+                        if existing.get("receivedAt"):
+                            mapped["receivedAt"] = existing["receivedAt"]
                         if mapped.get("toolUseId") and mapped["toolUseId"] != tool_name:
                             tool_events[i] = mapped
                         else:
@@ -157,6 +161,11 @@ def _track_tool_event(
     """Persist tool events and backfill tool call when only result arrives."""
     events_to_emit = [mapped]
     tool_use_id = mapped.get("toolUseId")
+
+    # Stamp when the server first saw this call/result so timeline duration survives refresh.
+    if mapped["type"] in ("tool", "tool_result") and "receivedAt" not in mapped:
+        mapped["receivedAt"] = int(time.time() * 1000)
+        events_to_emit = [mapped]
 
     if mapped["type"] == "tool":
         tool_meta[tool_use_id] = {
@@ -178,6 +187,7 @@ def _track_tool_event(
                 "tool": meta.get("tool", "unknown"),
                 "input": meta.get("input", {}),
                 "toolUseId": tool_use_id,
+                "receivedAt": int(time.time() * 1000),
             }
             _upsert_tool_event(tool_events, tool_event)
             events_to_emit.insert(0, tool_event)
@@ -218,19 +228,29 @@ def _map_sink_event(event: dict[str, Any]) -> dict[str, Any] | None:
         if tool_match:
             tool_name = tool_match.group(1)
             tool_input = _parse_tool_input(tool_match.group(2))
-            return {
+            mapped = {
                 "type": "tool",
                 "tool": tool_name,
                 "input": tool_input,
                 "toolUseId": _normalize_tool_use_id(event.get("toolUseId", tool_name)),
             }
+            if event.get("mcpServer"):
+                mapped["mcpServer"] = event["mcpServer"]
+            if event.get("skillName"):
+                mapped["skillName"] = event["skillName"]
+            return mapped
         result_match = _TOOL_RESULT_RE.match(str(data))
         if result_match:
-            return {
+            mapped = {
                 "type": "tool_result",
                 "toolUseId": _normalize_tool_use_id(event.get("toolUseId", "")),
                 "data": result_match.group(1),
             }
+            if event.get("mcpServer"):
+                mapped["mcpServer"] = event["mcpServer"]
+            if event.get("skillName"):
+                mapped["skillName"] = event["skillName"]
+            return mapped
         return {"type": "info", "data": data}
 
     return event

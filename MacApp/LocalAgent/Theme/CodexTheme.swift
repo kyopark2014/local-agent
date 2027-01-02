@@ -1,31 +1,75 @@
+import AppKit
 import SwiftUI
 
-/// agent-skills `agent.css` :root 토큰과 동일한 다크 서페이스.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme {
+        self == .light ? .light : .dark
+    }
+
+    static var stored: AppAppearance {
+        if let raw = UserDefaults.standard.string(forKey: "appearance"),
+           let value = AppAppearance(rawValue: raw) {
+            return value
+        }
+        return .light
+    }
+}
+
+/// Browser `agent.css` tokens for light/dark surfaces.
 enum CodexTheme {
-    // --bg-primary: #0d0d0d
-    static let canvas = Color(red: 0x0d / 255, green: 0x0d / 255, blue: 0x0d / 255)
-    // --bg-secondary: #171717
-    static let sidebar = Color(red: 0x17 / 255, green: 0x17 / 255, blue: 0x17 / 255)
-    // --bg-tertiary: #212121
-    static let elevated = Color(red: 0x21 / 255, green: 0x21 / 255, blue: 0x21 / 255)
-    // --bg-hover: #2a2a2a
-    static let elevated2 = Color(red: 0x2a / 255, green: 0x2a / 255, blue: 0x2a / 255)
-    // --border: #333333
-    static let border = Color(red: 0x33 / 255, green: 0x33 / 255, blue: 0x33 / 255)
-    // --text-primary: #ececec
-    static let textPrimary = Color(red: 0xec / 255, green: 0xec / 255, blue: 0xec / 255)
-    // --text-secondary: #9b9b9b
-    static let textSecondary = Color(red: 0x9b / 255, green: 0x9b / 255, blue: 0x9b / 255)
-    // --text-muted: #6b6b6b
-    static let textMuted = Color(red: 0x6b / 255, green: 0x6b / 255, blue: 0x6b / 255)
-    // --accent: #10a37f
-    static let accent = Color(red: 0x10 / 255, green: 0xa3 / 255, blue: 0x7f / 255)
-    // --user-bubble: #2f2f2f
-    static let userTint = Color(red: 0x2f / 255, green: 0x2f / 255, blue: 0x2f / 255)
-    static let codeBg = Color(red: 0x0d / 255, green: 0x0d / 255, blue: 0x0d / 255)
-    static let selection = Color.white.opacity(0.08)
+    static var appearance: AppAppearance = .stored
+
+    static var canvas: Color { appearance == .light ? hex(0xffffff) : hex(0x0d0d0d) }
+    static var sidebar: Color { appearance == .light ? hex(0xf7f7f9) : hex(0x171717) }
+    static var elevated: Color { appearance == .light ? hex(0xececf1) : hex(0x212121) }
+    static var elevated2: Color { appearance == .light ? hex(0xe8e8ed) : hex(0x2a2a2a) }
+    static var border: Color { appearance == .light ? hex(0xe2e2e8) : hex(0x333333) }
+    static var textPrimary: Color { appearance == .light ? hex(0x0d0d0d) : hex(0xececec) }
+    static var textSecondary: Color { appearance == .light ? hex(0x5f5f5f) : hex(0x9b9b9b) }
+    static var textMuted: Color { appearance == .light ? hex(0x8e8e8e) : hex(0x6b6b6b) }
+    static var accent: Color { appearance == .light ? hex(0x0d8c6d) : hex(0x10a37f) }
+    static var userTint: Color { appearance == .light ? hex(0xececf1) : hex(0x2f2f2f) }
+    static var codeBg: Color { appearance == .light ? hex(0xf7f7f9) : hex(0x0d0d0d) }
+    static var selection: Color {
+        appearance == .light ? Color.black.opacity(0.06) : Color.white.opacity(0.08)
+    }
+
+    static var nsTextPrimary: NSColor { ns(appearance == .light ? 0x0d0d0d : 0xececec) }
+    static var nsTextSecondary: NSColor { ns(appearance == .light ? 0x5f5f5f : 0x9b9b9b) }
+    static var nsAccent: NSColor { ns(appearance == .light ? 0x0d8c6d : 0x10a37f) }
+    static var nsCodeBg: NSColor { ns(appearance == .light ? 0xe8e8ed : 0x2a2a2a) }
+
     static let contentMaxWidth: CGFloat = 760
     static let chatHorizontalPadding: CGFloat = 32
+
+    private static func hex(_ value: Int) -> Color {
+        Color(
+            red: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255
+        )
+    }
+
+    private static func ns(_ value: Int) -> NSColor {
+        NSColor(
+            calibratedRed: CGFloat((value >> 16) & 0xff) / 255,
+            green: CGFloat((value >> 8) & 0xff) / 255,
+            blue: CGFloat(value & 0xff) / 255,
+            alpha: 1
+        )
+    }
 }
 
 extension View {

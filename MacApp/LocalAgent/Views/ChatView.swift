@@ -78,9 +78,13 @@ struct ChatView: View {
                                 )
                                 .id("streaming")
                             }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-bottom")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 20)
+                        .padding(.bottom, 28)
                         .chatContentColumn()
                     }
                     // 스크롤바는 창 오른쪽(채팅 영역 우측). 손잡이는 투명·두께 1/2.
@@ -119,11 +123,10 @@ struct ChatView: View {
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         DispatchQueue.main.async {
-            if appState.isStreaming {
-                proxy.scrollTo("streaming", anchor: .bottom)
-            } else if let last = appState.messages.last {
-                proxy.scrollTo(last.id, anchor: .bottom)
-            }
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
         }
     }
 
@@ -416,6 +419,11 @@ struct MessageBubble: View {
                         .padding(.vertical, 10)
                         .background(CodexTheme.elevated2.opacity(0.85))
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contextMenu {
+                            Button("Copy") {
+                                MarkdownAttributedString.copyToPasteboard(message.content)
+                            }
+                        }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -424,12 +432,16 @@ struct MessageBubble: View {
                 AssistantTimelineView(
                     content: message.content,
                     events: message.toolEvents,
-                    liveText: ""
+                    liveText: "",
+                    live: false
                 )
                 if !message.images.isEmpty {
                     Text(message.images.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", "))
                         .font(.caption2)
                         .foregroundStyle(CodexTheme.textMuted)
+                }
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    MessageCopyButton(text: message.content)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,7 +457,7 @@ struct StreamingBubble: View {
         if events.isEmpty && text.isEmpty {
             ThinkingIndicator()
         } else {
-            AssistantTimelineView(content: text, events: events, liveText: text)
+            AssistantTimelineView(content: text, events: events, liveText: text, live: true)
         }
     }
 }
@@ -456,13 +468,37 @@ struct AssistantTimelineView: View {
     let events: [ToolEvent]
     /// In-progress token buffer (streaming only). Shown after flushed timeline events.
     let liveText: String
+    var live: Bool = false
 
     private var timeline: [ToolEvent] {
         filterSupersededTextEvents(events, content: content)
+            .filter { $0.type != "context" }
     }
 
     private var hasTimelineText: Bool {
         timeline.contains { $0.type == "text" }
+    }
+
+    private var chunks: [TimelineChunk] {
+        var out: [TimelineChunk] = []
+        var group: [ToolEvent] = []
+        func flush() {
+            guard !group.isEmpty else { return }
+            out.append(.tools(group))
+            group = []
+        }
+        for event in timeline {
+            if event.type == "text" {
+                flush()
+                if let data = event.data, !data.isEmpty {
+                    out.append(.text(data))
+                }
+            } else {
+                group.append(event)
+            }
+        }
+        flush()
+        return out
     }
 
     /// Live buffer with already-flushed text prefixes removed (keeps AI text above tools).
@@ -492,24 +528,32 @@ struct AssistantTimelineView: View {
     }
 
     private var timelineHasTools: Bool {
-        timeline.contains { $0.type == "tool" || $0.type == "tool_result" }
+        timeline.contains { $0.type == "tool" || $0.type == "tool_result" || $0.type == "info" }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if hasTimelineText || timelineHasTools {
-                ForEach(Array(timeline.enumerated()), id: \.offset) { index, event in
-                    let previousType = index > 0 ? timeline[index - 1].type : nil
-                    timelineRow(event, after: previousType)
+                ForEach(Array(chunks.enumerated()), id: \.offset) { index, chunk in
+                    switch chunk {
+                    case .text(let data):
+                        MarkdownText(content: data)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, index > 0 ? 4 : 0)
+                            .padding(.bottom, 6)
+                    case .tools(let group):
+                        ToolTimelineView(events: group, live: live)
+                    }
                 }
             } else {
-                ForEach(events.filter { $0.type == "tool" || $0.type == "tool_result" }) { event in
-                    ToolEventCard(event: event)
+                let tools = events.filter { $0.type == "tool" || $0.type == "tool_result" || $0.type == "info" }
+                if !tools.isEmpty {
+                    ToolTimelineView(events: tools, live: live)
                 }
             }
 
-            if let live = displayLiveText {
-                MarkdownText(content: live)
+            if let liveText = displayLiveText {
+                MarkdownText(content: liveText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, timelineHasTools ? 14 : 8)
                     .padding(.bottom, 4)
@@ -521,30 +565,11 @@ struct AssistantTimelineView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func timelineRow(_ event: ToolEvent, after previousType: String?) -> some View {
-        let afterTool = previousType == "tool" || previousType == "tool_result"
-        switch event.type {
-        case "text":
-            if let data = event.data, !data.isEmpty {
-                MarkdownText(content: data)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, afterTool ? 14 : 0)
-                    .padding(.bottom, 6)
-            }
-        case "tool", "tool_result":
-            ToolEventCard(event: event)
-        case "info":
-            if let data = event.data, !data.isEmpty {
-                Text(data)
-                    .font(.system(size: 12))
-                    .foregroundStyle(CodexTheme.textMuted)
-            }
-        default:
-            EmptyView()
-        }
-    }
+private enum TimelineChunk {
+    case text(String)
+    case tools([ToolEvent])
 }
 
 private func normalizeText(_ value: String) -> String {
@@ -606,86 +631,5 @@ struct ThinkingIndicator: View {
                 dotCount = (dotCount + 1) % 4
             }
         }
-    }
-}
-
-struct ToolEventCard: View {
-    let event: ToolEvent
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                guard hasDetail else { return }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    expanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(CodexTheme.textMuted)
-                        .frame(width: 12, alignment: .center)
-                        .opacity(hasDetail ? 1 : 0)
-
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(CodexTheme.textSecondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasDetail)
-
-            if expanded, hasDetail {
-                Group {
-                    if looksLikeMarkdown(detail) {
-                        MarkdownText(content: detail)
-                    } else {
-                        Text(detail)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(CodexTheme.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .padding(.leading, 20)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(CodexTheme.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(CodexTheme.border))
-    }
-
-    private func looksLikeMarkdown(_ s: String) -> Bool {
-        s.contains("```") || s.contains("\n#") || s.contains("| ") || s.contains("- ") || s.contains("**")
-    }
-
-    private var toolName: String {
-        let name = event.tool?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "tool" : name
-    }
-
-    private var title: String {
-        switch event.type {
-        case "tool":
-            return "Tool: \(toolName)"
-        case "tool_result":
-            return "Tool result: \(toolName)"
-        default:
-            return event.type
-        }
-    }
-
-    private var hasDetail: Bool { !detail.isEmpty }
-
-    private var detail: String {
-        if let input = event.input { return input.displayString }
-        return event.data ?? ""
     }
 }

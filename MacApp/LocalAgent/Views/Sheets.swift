@@ -4,6 +4,7 @@ enum SidebarConfigPanel: Equatable {
     case skills
     case mcp
     case model
+    case appearance
 }
 
 struct SidebarMultiSelectPanel: View {
@@ -163,6 +164,65 @@ struct SidebarModelPanel: View {
     }
 }
 
+struct SidebarAppearancePanel: View {
+    let selected: AppAppearance
+    let onChange: (AppAppearance) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Appearance")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(CodexTheme.textPrimary)
+                Spacer(minLength: 0)
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CodexTheme.textMuted)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            Rectangle()
+                .fill(CodexTheme.border)
+                .frame(height: 1)
+
+            ForEach(AppAppearance.allCases) { option in
+                Button {
+                    onChange(option)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(option.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(CodexTheme.textPrimary)
+                        Spacer(minLength: 0)
+                        if option == selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(CodexTheme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(option == selected ? CodexTheme.selection : Color.clear)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        .background(CodexTheme.elevated.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(CodexTheme.border))
+    }
+}
+
 struct AppSettingsView: View {
     @EnvironmentObject private var appState: AppState
     @AppStorage("repoRoot") private var repoRoot = ""
@@ -171,6 +231,15 @@ struct AppSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Picker("Appearance", selection: $appState.appearance) {
+                    ForEach(AppAppearance.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
             Section("Session") {
                 TextField("User ID", text: $userId)
                 Button("Apply User ID") {

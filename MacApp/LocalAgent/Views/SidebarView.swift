@@ -129,6 +129,12 @@ struct SidebarView: View {
                 },
                 onClose: { configPanel = nil }
             )
+        case .appearance:
+            SidebarAppearancePanel(
+                selected: appState.appearance,
+                onChange: { appState.appearance = $0 },
+                onClose: { configPanel = nil }
+            )
         }
     }
 
@@ -214,6 +220,12 @@ struct SidebarView: View {
 
     private var settingsRows: some View {
         VStack(spacing: 2) {
+            configButton(
+                icon: "circle.lefthalf.filled",
+                title: "Appearance",
+                value: appState.appearance.label,
+                active: configPanel == .appearance
+            ) { togglePanel(.appearance) }
             toggleRow(
                 icon: "shield",
                 title: "Guardrail",
@@ -222,6 +234,7 @@ struct SidebarView: View {
                     set: { v in Task { await appState.patchActiveTask(["guardrail_enabled": v]) } }
                 )
             )
+            .disabled(appState.activeTask == nil)
             toggleRow(
                 icon: "doc.text",
                 title: "Memory",
@@ -230,9 +243,9 @@ struct SidebarView: View {
                     set: { v in Task { await appState.patchActiveTask(["memory_enabled": v]) } }
                 )
             )
+            .disabled(appState.activeTask == nil)
         }
         .padding(.horizontal, 8)
-        .disabled(appState.activeTask == nil)
     }
 
     private func configButton(
