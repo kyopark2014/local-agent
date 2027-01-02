@@ -191,7 +191,7 @@ enum ToolActivity {
         if let url = stringField(input, "url", "uri") {
             return shortUrl(url)
         }
-        if let query = stringField(input, "query", "q", "search_query", "keyword") {
+        if let query = stringField(input, "query", "q", "search_query", "search_phrase", "keyword", "question") {
             return "“\(firstLine(query, max: 60))”"
         }
         if tool == "bash" || tool == "execute_code",
@@ -209,13 +209,11 @@ enum ToolActivity {
         ) {
             return firstLine(subject, max: 60)
         }
+        // Any other tool: show its first text input, shortened, in a stable order.
         if let input {
-            for value in input.values {
-                if let text = value as? String {
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty && trimmed.count <= 60 {
-                        return firstLine(trimmed, max: 60)
-                    }
+            for key in input.keys.sorted() {
+                if let text = stringField(input, key) {
+                    return firstLine(text, max: 60)
                 }
             }
         }
