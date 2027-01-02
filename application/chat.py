@@ -515,6 +515,10 @@ def uses_adaptive_thinking(model_id: str | None = None) -> bool:
 # Content block types that Bedrock Claude/Nova reject on replay (e.g. after
 # OpenAI Responses API turns leave type='reasoning', or signed thinking is gone).
 _BEDROCK_NON_REPLAYABLE_CONTENT_TYPES = frozenset({"thinking", "reasoning"})
+# Bedrock Converse stores reasoning as type='reasoning_content'. Anthropic
+# Messages and OpenAI Responses do not accept that block, and Ergo
+# redacted_content arrives as bytes that Anthropic JSON encoding rejects.
+_ANTHROPIC_OPENAI_NON_REPLAYABLE_CONTENT_TYPES = frozenset({"reasoning_content"})
 
 
 def sanitize_adaptive_thinking_messages(messages: list) -> list:
@@ -561,6 +565,103 @@ def sanitize_adaptive_thinking_messages(messages: list) -> list:
             )
         )
     return sanitized
+
+
+def _unwrap_chat_model(chat_model):
+    """Return the underlying chat model from a tool/cache binding."""
+    model = chat_model
+    seen: set[int] = set()
+    while model is not None and id(model) not in seen:
+        seen.add(id(model))
+        bound = getattr(model, "bound", None)
+        if bound is None:
+            break
+        model = bound
+    return model
+
+
+def uses_anthropic_or_openai_chat(chat_model) -> bool:
+    """True when the next call uses ChatBedrock Invoke or OpenAI APIs.
+
+    ``ChatBedrock`` Invoke also sends Anthropic Messages and forwards unknown
+    blocks, so it is included. ``ChatBedrockConverse`` must keep Bedrock
+    ``reasoning_content`` for later Ergo/Claude Converse turns.
+    """
+    model = _unwrap_chat_model(chat_model)
+    if isinstance(model, ChatBedrockConverse):
+        return False
+    return isinstance(model, (ChatOpenAI, ChatBedrock))
+
+
+def _value_contains_bytes(value) -> bool:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return True
+    if isinstance(value, dict):
+        return any(_value_contains_bytes(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_value_contains_bytes(v) for v in value)
+    return False
+
+
+def _collapse_ai_content(cleaned: list):
+    if not cleaned:
+        return ""
+    if (
+        len(cleaned) == 1
+        and isinstance(cleaned[0], dict)
+        and cleaned[0].get("type") == "text"
+    ):
+        return cleaned[0].get("text", "")
+    return cleaned
+
+
+def strip_bedrock_reasoning_for_anthropic_openai(messages: list) -> list:
+    """Drop Bedrock ``reasoning_content`` before Anthropic or OpenAI calls.
+
+    Checkpointer history stays unchanged: callers pass a model-input copy.
+    ``redacted_content`` bytes are removed with the parent block so
+    they never reach JSON serialization.
+    """
+    stripped = []
+    for msg in messages:
+        if not isinstance(msg, AIMessage):
+            stripped.append(msg)
+            continue
+
+        content = msg.content
+        if not isinstance(content, list):
+            stripped.append(msg)
+            continue
+
+        cleaned = []
+        dropped = False
+        for block in content:
+            if isinstance(block, (bytes, bytearray, memoryview)):
+                dropped = True
+                continue
+            if isinstance(block, dict) and (
+                block.get("type") in _ANTHROPIC_OPENAI_NON_REPLAYABLE_CONTENT_TYPES
+                or _value_contains_bytes(block)
+            ):
+                dropped = True
+                continue
+            cleaned.append(block)
+
+        if not dropped:
+            stripped.append(msg)
+            continue
+
+        stripped.append(
+            AIMessage(
+                content=_collapse_ai_content(cleaned),
+                tool_calls=getattr(msg, "tool_calls", None) or [],
+                additional_kwargs=getattr(msg, "additional_kwargs", {}),
+                response_metadata=getattr(msg, "response_metadata", {}),
+                usage_metadata=getattr(msg, "usage_metadata", None),
+                id=getattr(msg, "id", None),
+            )
+        )
+    return stripped
 
 
 def get_max_output_tokens(model_id: str = "") -> int:
