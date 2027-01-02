@@ -14,7 +14,7 @@ let package = Package(
                 .product(name: "MarkdownUI", package: "swift-markdown-ui"),
             ],
             path: "LocalAgent",
-            exclude: ["Info.plist", "LocalAgent.entitlements", "Assets.xcassets"]
+            exclude: ["Info.plist", "LocalAgent.entitlements", "Assets.xcassets", "Resources"]
         ),
     ]
 )

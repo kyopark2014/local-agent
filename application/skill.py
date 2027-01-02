@@ -289,6 +289,16 @@ SKILL_SYSTEM_PROMPT = (
     "5. 최종 결과를 사용자에게 전달한다\n\n"
 )
 
+# Injected when skill "diagram-style" is selected (see chat.append_tool_guidance_to_prompt).
+# Rules and examples live in skills/diagram-style/SKILL.md.
+DIAGRAM_STYLE_GUIDANCE = (
+    "## Diagram style\n"
+    "구조·계층·흐름·파이프라인·시퀀스를 그릴 때는 diagram-style을 사용하세요. "
+    'get_skill_instructions(plugin_name="base", skill_name="diagram-style")로 로드하세요. '
+    "ASCII 박스 대신 ```mermaid 를 씁니다. "
+    "AWS 아이콘 구성도는 architecture-drawer, 발표는 myslide.\n"
+)
+
 # Injected only when the Settings Memory toggle is on (see chat.append_tool_guidance_to_prompt).
 MEMORY_RECALL_GUIDANCE = (
     "## Memory\n"

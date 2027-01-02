@@ -14,6 +14,8 @@ struct MarkdownText: View {
                         .fixedSize(horizontal: false, vertical: true)
                 case .code(let language, let code):
                     CodeBlockView(language: language, code: code)
+                case .mermaid(let code):
+                    MermaidView(code: code).id(code)
                 case .table(let rows):
                     TableBlockView(rows: rows)
                 }
@@ -26,6 +28,8 @@ enum MarkdownBlock: Equatable {
     case prose(String)
     case code(language: String, code: String)
     case table([[String]])
+    /// Only a closed fence, so a half-streamed diagram is not drawn.
+    case mermaid(String)
 
     /// Splits out fenced code and pipe tables. An unclosed fence (streaming) runs to the end.
     static func parse(_ markdown: String) -> [MarkdownBlock] {
@@ -52,17 +56,23 @@ enum MarkdownBlock: Equatable {
                 let language = trimmed.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
                 let indent = line.prefix(while: { $0 == " " }).count
                 var code: [String] = []
+                var closed = false
                 index += 1
                 while index < lines.count {
                     let end = lines[index].trimmingCharacters(in: .whitespaces)
-                    if end.hasPrefix(fence), end.allSatisfy({ $0 == marker }) { break }
+                    if end.hasPrefix(fence), end.allSatisfy({ $0 == marker }) {
+                        closed = true
+                        break
+                    }
                     let spaces = lines[index].prefix(while: { $0 == " " }).count
                     code.append(String(lines[index].dropFirst(min(indent, spaces))))
                     index += 1
                 }
                 index += 1
                 flush()
-                blocks.append(.code(language: language, code: code.joined(separator: "\n")))
+                let source = code.joined(separator: "\n")
+                blocks.append(closed && language.lowercased() == "mermaid"
+                    ? .mermaid(source) : .code(language: language, code: source))
                 continue
             }
 
