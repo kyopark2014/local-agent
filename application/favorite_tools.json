@@ -1,9 +1,7 @@
 {
   "MCP": [
-    "knowledge base",
     "tavily",
-    "filesystem",
-    "korea_weather"
+    "korea-weather"
   ],
   "SKILL": [
     "docx"

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="${PORT:-8501}"
+PORT="${PORT:-8511}"
 HOST="${HOST:-127.0.0.1}"
 
 cd "$ROOT"

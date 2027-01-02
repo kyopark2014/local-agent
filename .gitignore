@@ -41,3 +41,5 @@ MacApp/**/xcuserdata/
 
 # Release artifacts
 dist/
+# Vendored files that skills ship with
+!application/skills/**/dist/

@@ -1,6 +1,6 @@
 # LocalAgent (macOS SwiftUI)
 
-Native Mac client for [local-agent](../). Talks to the existing Python FastAPI backend over `http://127.0.0.1:8501`.
+Native Mac client for [local-agent](../). Talks to the existing Python FastAPI backend over `http://127.0.0.1:8511`.
 
 ## Requirements
 

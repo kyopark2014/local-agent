@@ -3,7 +3,7 @@
 Mac에서 단독 실행하는 MCP/Skill 기반 로컬 에이전트입니다.
 
 - **권장 UI:** SwiftUI 네이티브 앱 ([`MacApp/`](MacApp/))
-- **백엔드:** Python FastAPI + LangGraph (포트 8501)
+- **백엔드:** Python FastAPI + LangGraph (포트 8511)
 - **LLM:** Amazon Bedrock
 - **지식:** Bedrock Knowledge Base **조회(retrieve)** + 문서 **S3 업로드 / KB sync**
 - **도구:** 로컬 MCP(stdio) + 로컬 Skills
@@ -18,7 +18,7 @@ Seyeon.app (SwiftUI / macOS)
     │  REST + SSE + cookie
     │  (auto-starts uvicorn)
     ▼
-FastAPI (application/server.py :8501)
+FastAPI (application/server.py :8511)
     │  chat.run_agent(...)
     ▼
 LangGraph + local MCP + Skills + Bedrock
@@ -37,7 +37,7 @@ LangGraph + local MCP + Skills + Bedrock
 | 프로젝트 생성 | [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`MacApp/project.yml` → `LocalAgent.xcodeproj`) |
 | 패키지 | Swift Package Manager — [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (GFM 마크다운 렌더) |
 | 네트워킹 | `URLSession` REST + **SSE** 스트리밍, `HTTPCookieStorage`로 세션 쿠키 유지 |
-| 백엔드 연동 | 로컬 FastAPI `http://127.0.0.1:8501` |
+| 백엔드 연동 | 로컬 FastAPI `http://127.0.0.1:8511` |
 | 프로세스 | `Process`로 `scripts/run_api.sh`(uvicorn) 자동 기동 |
 | 리소스 | Asset Catalog 앱 아이콘, App Sandbox **OFF** (Python·로컬 파일 접근) |
 
@@ -179,7 +179,7 @@ cd application && npm install && cd web && npm install && npm run build && cd ..
 ./run_local.sh
 ```
 
-브라우저: [http://localhost:8501](http://localhost:8501)
+브라우저: [http://localhost:8511](http://localhost:8511)
 
 ## 파일·아티팩트
 

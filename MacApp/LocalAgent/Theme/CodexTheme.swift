@@ -46,6 +46,8 @@ enum CodexTheme {
     static var textMuted: Color { hex(isLight ? 0x8f8f8f : 0x7d7d7d) }
     /// Controls stay monochrome; color is reserved for links and status.
     static var accent: Color { textPrimary }
+    /// Send button only: a light blue that still carries a white arrow.
+    static var send: Color { hex(isLight ? 0x6cb2f5 : 0x4f97d9) }
     static var success: Color { hex(isLight ? 0x0d8c6d : 0x10a37f) }
     static var codeBg: Color { hex(isLight ? 0xf9f9f9 : 0x101010) }
     static var selection: Color {

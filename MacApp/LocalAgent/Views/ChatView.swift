@@ -76,7 +76,8 @@ struct ChatView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
+                        // Not lazy: estimated row heights left long replies scrolled off-screen.
+                        VStack(alignment: .leading, spacing: 18) {
                             ForEach(appState.messages) { msg in
                                 MessageBubble(message: msg)
                                     .id(msg.id)
@@ -101,10 +102,11 @@ struct ChatView: View {
                     .scrollIndicators(.hidden)
                     .thinTransparentScrollbar()
                     .background(CodexTheme.canvas)
-                    .onChange(of: appState.messages.count) { _, _ in
+                    .onAppear {
                         scrollToBottom(proxy)
                     }
-                    .onChange(of: appState.activeTaskId) { _, _ in
+                    // Ids, not the count: two tasks can hold the same number of messages.
+                    .onChange(of: appState.messages.map(\.id)) { _, _ in
                         scrollToBottom(proxy)
                     }
                     .onChange(of: appState.streamingText) { _, _ in
@@ -114,6 +116,8 @@ struct ChatView: View {
                         scrollToBottom(proxy)
                     }
                 }
+                // A new scroll view per task, so no offset carries over.
+                .id(appState.activeTaskId)
             }
         }
     }
@@ -244,13 +248,19 @@ struct ChatView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("업로드, Skill, MCP, Guardrail, Memory")
+                    .help("사진 첨부, Load files, Skill, MCP")
                     .disabled(!inputEnabled)
                     .popover(isPresented: $optionsOpen, arrowEdge: .top) {
-                        ComposerOptionsView {
-                            optionsOpen = false
-                            pickRagFiles()
-                        }
+                        ComposerOptionsView(
+                            onAttachImage: {
+                                optionsOpen = false
+                                pickFiles(types: [.image]) { await appState.attachImage(from: $0) }
+                            },
+                            onLoadFiles: {
+                                optionsOpen = false
+                                pickFiles(types: []) { await appState.loadFile(from: $0) }
+                            }
+                        )
                         .environmentObject(appState)
                     }
 
@@ -267,9 +277,9 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.ui(12, .bold))
-                            .foregroundStyle(CodexTheme.canvas)
+                            .foregroundStyle(Color.white)
                             .frame(width: 30, height: 30)
-                            .background(canSend ? CodexTheme.accent : CodexTheme.textMuted.opacity(0.45))
+                            .background(canSend ? CodexTheme.send : CodexTheme.textMuted.opacity(0.45))
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -334,34 +344,17 @@ struct ChatView: View {
         }
     }
 
-    private func pickRagFiles() {
+    /// An empty type list allows any file; the server checks the extension.
+    private func pickFiles(types: [UTType], handle: @escaping @MainActor (URL) async -> Void) {
         let panel = NSOpenPanel()
-        // agent-skills / agentic-work RAG_ACCEPT
-        panel.allowedContentTypes = [
-            .pdf,
-            .plainText, .utf8PlainText,
-            UTType(filenameExtension: "md") ?? .plainText,
-            UTType(filenameExtension: "csv") ?? .commaSeparatedText,
-            .commaSeparatedText,
-            UTType(filenameExtension: "doc") ?? .data,
-            UTType(filenameExtension: "docx") ?? .data,
-            UTType(filenameExtension: "ppt") ?? .data,
-            UTType(filenameExtension: "pptx") ?? .data,
-            UTType(filenameExtension: "xls") ?? .data,
-            UTType(filenameExtension: "xlsx") ?? .data,
-            .html,
-            .json,
-            UTType(filenameExtension: "py") ?? .sourceCode,
-            UTType(filenameExtension: "js") ?? .sourceCode,
-        ].compactMap { $0 }
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.begin { response in
             guard response == .OK else { return }
-            Task {
-                for url in panel.urls {
-                    await appState.uploadToRag(from: url)
-                }
+            let urls = panel.urls
+            Task { @MainActor in
+                for url in urls { await handle(url) }
             }
         }
     }
@@ -445,6 +438,7 @@ struct ChatView: View {
 
 struct MessageBubble: View {
     let message: ChatMessage
+    @State private var isHovering = false
 
     var body: some View {
         if message.role == "user" {
@@ -479,11 +473,62 @@ struct MessageBubble: View {
                 )
                 ForEach(message.images, id: \.self) { MessageImage(source: $0) }
                 if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    MessageCopyButton(text: message.content)
+                    MessageActions(
+                        text: message.content,
+                        createdAt: message.createdAt,
+                        visible: isHovering
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onHover { isHovering = $0 }
         }
+    }
+}
+
+/// Copy button and send time under a reply; shown while the pointer is over it.
+private struct MessageActions: View {
+    let text: String
+    let createdAt: String
+    let visible: Bool
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MessageCopyButton(text: text, copied: $copied)
+            if let time = Self.timeLabel(createdAt) {
+                Text(time)
+                    .font(.ui(12))
+                    .foregroundStyle(CodexTheme.textMuted)
+            }
+        }
+        // Opacity rather than removal, so the layout does not jump on hover.
+        .opacity(visible || copied ? 1 : 0)
+        .allowsHitTesting(visible || copied)
+    }
+
+    /// "3:05 PM" today, otherwise prefixed with the date.
+    private static func timeLabel(_ value: String) -> String? {
+        let parser = ISO8601DateFormatter()
+        var date = parser.date(from: value)
+        if date == nil {
+            parser.formatOptions.insert(.withFractionalSeconds)
+            date = parser.date(from: value)
+        }
+        guard let date else { return nil }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "h:mm a"
+        let time = formatter.string(from: date)
+
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return time }
+        formatter.locale = Locale(identifier: "ko_KR")
+        let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+        formatter.dateFormat = sameYear ? "M월 d일" : "yyyy년 M월 d일"
+        return "\(formatter.string(from: date)) \(time)"
     }
 }
 
@@ -527,8 +572,12 @@ struct MessageImage: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
+    private static func isImage(_ url: URL) -> Bool {
+        ["png", "jpg", "jpeg", "gif", "webp"].contains(url.pathExtension.lowercased())
+    }
+
     private func fileName(_ url: URL) -> some View {
-        Label(url.lastPathComponent, systemImage: "photo")
+        Label(url.lastPathComponent, systemImage: Self.isImage(url) ? "photo" : "doc")
             .font(.ui(12))
             .foregroundStyle(CodexTheme.textMuted)
     }

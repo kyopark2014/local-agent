@@ -1,17 +1,13 @@
-use-aws
-tavily
-knowledge base
 aws-document
 trade info
-drawio
-aws-drawio
-text_extraction
-filesystem
-korea_weather
-slack
+tavily
 notion
-gog
-browser-use
-outlook
-obsidian
-terminal (MAC)
+pubmed
+chembl
+clinicaltrial
+arxiv-manual
+korea-weather
+last30days
+youtube-advisor
+excalidraw
+local-proxy

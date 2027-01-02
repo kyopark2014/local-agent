@@ -1145,6 +1145,16 @@ def _extract_text_from_document(file_path: str, file_type: str) -> str:
     raise ValueError(f"지원하지 않는 파일 형식입니다: {file_type or '(unknown)'}")
 
 
+def _session_file_path(file_ref: str) -> str | None:
+    """Return the path when ``file_ref`` is an existing file under the session storage."""
+    if not os.path.isabs(file_ref) or not os.path.isfile(file_ref):
+        return None
+    root = os.path.realpath(utils.SESSION_STORAGE_DIR)
+    if os.path.commonpath([os.path.realpath(file_ref), root]) != root:
+        return None
+    return file_ref
+
+
 def build_human_message_with_files(prompt: str, files: list | None = None) -> HumanMessage:
     """Build a multimodal HumanMessage: attached images/docs + user text."""
     text = (prompt or "").strip()
@@ -1161,6 +1171,24 @@ def build_human_message_with_files(prompt: str, files: list | None = None) -> Hu
     doc_names: list[str] = []
 
     for file_ref in file_list:
+        # "Load files" attachments are absolute paths inside the session storage.
+        local_path = _session_file_path(file_ref)
+        if local_path:
+            name = os.path.basename(local_path)
+            note = f"첨부 파일: {name}\n절대 경로: {local_path}\n도구(bash/read_file 등)로 이 경로의 파일을 읽으세요."
+            is_image = name.rsplit(".", 1)[-1].lower() in ("png", "jpeg", "jpg", "webp", "gif")
+            if is_image:
+                with open(local_path, "rb") as f:
+                    img_base64, mime = _prepare_image_base64(f.read())
+                content_blocks.append(
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{img_base64}"}}
+                )
+                image_names.append(name)
+            else:
+                doc_names.append(name)
+            content_blocks.append({"type": "text", "text": note})
+            continue
+
         try:
             file_name, image_bytes = _load_image_bytes_from_ref(file_ref)
             img_base64, mime = _prepare_image_base64(image_bytes)

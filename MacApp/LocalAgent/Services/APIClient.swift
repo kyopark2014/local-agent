@@ -24,7 +24,7 @@ final class APIClient {
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
-    init(baseURL: URL = URL(string: "http://127.0.0.1:8501")!) {
+    init(baseURL: URL = URL(string: "http://127.0.0.1:8511")!) {
         self.baseURL = baseURL
         let config = URLSessionConfiguration.default
         config.httpCookieAcceptPolicy = .always
@@ -149,6 +149,40 @@ final class APIClient {
             throw APIError.http(http.statusCode, String(data: respData, encoding: .utf8) ?? "")
         }
         return try decoder.decode(FileUploadResult.self, from: respData)
+    }
+
+    struct LoadFileResult: Codable {
+        var fileName: String
+        var workspacePath: String
+
+        enum CodingKeys: String, CodingKey {
+            case fileName = "file_name"
+            case workspacePath = "workspace_path"
+        }
+    }
+
+    /// Copies a file into the session storage; the agent reads it by absolute path.
+    func loadFile(fileURL: URL) async throws -> LoadFileResult {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/files/load"))
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 300
+
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType(for: fileURL))\r\n\r\n".data(using: .utf8)!)
+        body.append(try Data(contentsOf: fileURL))
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.httpBody = body
+
+        let (respData, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.emptyResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.http(http.statusCode, String(data: respData, encoding: .utf8) ?? "")
+        }
+        return try decoder.decode(LoadFileResult.self, from: respData)
     }
 
     struct RagUploadResult: Codable {

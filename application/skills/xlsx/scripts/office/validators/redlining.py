@@ -244,11 +244,8 @@ class RedliningValidator:
                             content_lines.append(line)
                     return "\n".join(content_lines)
 
-        except (subprocess.CalledProcessError, FileNotFoundError, Exception) as e:
-            print(
-                f"WARNING - Unable to generate git word diff "
-                f"({type(e).__name__}: {e})"
-            )
+        except (subprocess.CalledProcessError, FileNotFoundError, Exception):
+            pass
 
         return None
 

@@ -6,7 +6,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if appState.needsOnboarding {
+            if appState.isLoading {
+                LoadingView()
+            } else if appState.needsOnboarding {
                 OnboardingView()
             } else {
                 ContentView()
@@ -25,6 +27,21 @@ struct RootView: View {
                     .onTapGesture { appState.errorMessage = nil }
             }
         }
+    }
+}
+
+/// Shown while the local server starts and the last conversation loads.
+struct LoadingView: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .controlSize(.regular)
+            Text("로딩중…")
+                .font(.ui(14))
+                .foregroundStyle(CodexTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CodexTheme.canvas)
     }
 }
 

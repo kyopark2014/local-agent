@@ -63,3 +63,29 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
         "url": upload_result["url"],
         "content_type": upload_result.get("content_type"),
     }
+
+
+@router.post("/load")
+async def load_file(request: Request, file: UploadFile = File(...)):
+    """Save a Load-files attachment under ``.session_storage/{user}/upload/``.
+
+    Returns the absolute ``workspace_path`` for chat ``files``.
+    """
+    user_id = require_user_id(request)
+    name = (file.filename or "").strip() or "upload.bin"
+    try:
+        file_bytes = await file.read()
+        result = utils.save_session_upload(name, file_bytes, user_id=user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception:
+        logger.exception("Load-file upload failed: user=%s file=%s", user_id, name)
+        raise HTTPException(status_code=500, detail="Failed to save uploaded file") from None
+
+    return {
+        "ok": True,
+        "file_name": result["file_name"],
+        "workspace_path": result["workspace_path"],
+        "content_type": result.get("content_type"),
+        "bytes": result.get("bytes"),
+    }

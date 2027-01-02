@@ -8,6 +8,8 @@ final class AppState: ObservableObject {
     @Published var serverStatus: ServerStatus = .offline
     @Published var userId: String = UserDefaults.standard.string(forKey: "userId") ?? ""
     @Published var needsOnboarding: Bool = false
+    /// True until the first bootstrap ends (server start, session, tasks, messages).
+    @Published private(set) var isLoading = true
     @Published var config: AppConfig?
     @Published var tasks: [AgentTask] = []
     @Published var activeTaskId: String?
@@ -16,6 +18,13 @@ final class AppState: ObservableObject {
     @Published private var streamsByTaskId: [String: TaskStreamState] = [:]
     @Published var errorMessage: String?
     @Published var pendingAttachments: [AttachedImage] = []
+    /// Set in Settings; applied to whichever task the next message goes to.
+    @Published var guardrailEnabled = UserDefaults.standard.bool(forKey: "guardrailEnabled") {
+        didSet { UserDefaults.standard.set(guardrailEnabled, forKey: "guardrailEnabled") }
+    }
+    @Published var memoryEnabled = UserDefaults.standard.bool(forKey: "memoryEnabled") {
+        didSet { UserDefaults.standard.set(memoryEnabled, forKey: "memoryEnabled") }
+    }
     @Published var isUploading: Bool = false
     /// Shown above the chat composer (agent-skills chat-upload-error / status)
     @Published var composerBanner: String?
@@ -131,6 +140,7 @@ final class AppState: ObservableObject {
     }
 
     func bootstrap() async {
+        defer { isLoading = false }
         errorMessage = nil
         await processManager.ensureServerRunning()
         serverStatus = processManager.status
@@ -149,6 +159,11 @@ final class AppState: ObservableObject {
             _ = try await api.setSession(userId: userId)
             config = try await api.getConfig()
             await refreshTasks()
+            // First run with the global switches: keep what the latest task used.
+            if UserDefaults.standard.object(forKey: "guardrailEnabled") == nil, let latest = tasks.first {
+                guardrailEnabled = latest.guardrailEnabled
+                memoryEnabled = latest.memoryEnabled
+            }
             if activeTaskId == nil && draftTask == nil {
                 activeTaskId = tasks.first?.id
                 if activeTaskId == nil { newTask() }
@@ -168,6 +183,7 @@ final class AppState: ObservableObject {
         self.userId = trimmed
         UserDefaults.standard.set(trimmed, forKey: "userId")
         needsOnboarding = false
+        isLoading = true
         await bootstrap()
     }
 
@@ -247,8 +263,8 @@ final class AppState: ObservableObject {
                 modelName: draft.modelName,
                 skills: draft.skills,
                 mcpServers: draft.mcpServers,
-                guardrailEnabled: draft.guardrailEnabled,
-                memoryEnabled: draft.memoryEnabled
+                guardrailEnabled: guardrailEnabled,
+                memoryEnabled: memoryEnabled
             )
             tasks.insert(task, at: tasks.firstIndex { !$0.pinned } ?? tasks.endIndex)
             // Stay put if the user opened another task while this one was being created.
@@ -372,6 +388,19 @@ final class AppState: ObservableObject {
         var target = activeTaskId
         if target == nil { target = await createTaskFromDraft() }
         guard let taskId = target, !isStreaming(taskId) else { return false }
+        if let task = tasks.first(where: { $0.id == taskId }),
+           task.guardrailEnabled != guardrailEnabled || task.memoryEnabled != memoryEnabled {
+            do {
+                let updated = try await api.patchTask(taskId, fields: [
+                    "guardrail_enabled": guardrailEnabled,
+                    "memory_enabled": memoryEnabled,
+                ])
+                if let idx = tasks.firstIndex(where: { $0.id == taskId }) { tasks[idx] = updated }
+            } catch {
+                errorMessage = error.localizedDescription
+                return false
+            }
+        }
 
         let display = prompt.isEmpty ? "첨부한 파일을 분석해주세요." : prompt
         let optimistic = ChatMessage(
@@ -625,6 +654,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// "Load files": hand the agent an absolute path instead of indexing the file.
+    func loadFile(from url: URL) async {
+        isUploading = true
+        composerBanner = "업로드 중..."
+        composerBannerIsError = false
+        defer { isUploading = false }
+        do {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let result = try await api.loadFile(fileURL: url)
+            pendingAttachments.removeAll { $0.url == result.workspacePath }
+            pendingAttachments.append(AttachedImage(
+                url: result.workspacePath, name: result.fileName, preview: NSImage(contentsOf: url)
+            ))
+            clearComposerBanner()
+        } catch {
+            showComposerBanner(friendlyAPIError(error), isError: true)
+        }
+    }
+
     /// Upload document to S3 and start Knowledge Base ingestion (agent-skills parity).
     func uploadToRag(from url: URL) async {
         isUploading = true
@@ -746,16 +795,27 @@ final class AppState: ObservableObject {
         return try? JSONDecoder().decode(ContextUsage.self, from: Data(json.utf8))
     }
 
-    /// Clears old tool results from the model view. Returns a message for the user.
-    func compactActiveTask() async -> String {
-        guard let id = activeTaskId else { return "" }
+    /// Clears old tool results from the model view.
+    /// Returns a message for the user and, on success, the recomputed usage.
+    func compactActiveTask(_ current: ContextUsage) async -> (String, ContextUsage?) {
+        guard let id = activeTaskId else { return ("", nil) }
         do {
             let result = try await api.compactTask(id)
-            return result.cleared > 0
-                ? "도구 결과 \(result.cleared)건 정리: \(result.before) → \(result.after) tokens (대략)"
+            let message = result.cleared > 0
+                ? "도구 결과 \(result.cleared)건 정리: \(result.before.formatted()) → \(result.after.formatted()) tokens (대략)"
                 : "정리할 도구 결과가 없습니다."
+            guard let breakdown = result.breakdown else { return (message, nil) }
+            var next = current
+            var parts = breakdown.parts
+            for key in ["system", "tool_defs"] { parts[key] = current.parts?[key] ?? 0 }
+            next.parts = parts
+            next.total = parts.values.reduce(0, +)
+            next.topToolResults = breakdown.topToolResults
+            next.reportedInput = nil
+            next.cacheRead = nil
+            return (message, next)
         } catch {
-            return "Compact에 실패했습니다."
+            return ("Compact에 실패했습니다.", nil)
         }
     }
 

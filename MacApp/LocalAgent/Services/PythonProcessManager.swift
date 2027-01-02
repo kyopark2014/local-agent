@@ -10,7 +10,7 @@ final class PythonProcessManager: ObservableObject {
     private let port: Int
     private let api = APIClient.shared
 
-    init(port: Int = 8501) {
+    init(port: Int = 8511) {
         self.port = port
         api.baseURL = URL(string: "http://127.0.0.1:\(port)")!
     }

@@ -64,7 +64,8 @@ struct ToolTimelineView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .overlay(alignment: .leading) {
+                    // Behind the rows, through the dot centers (14 + 9 / 2).
+                    .background(alignment: .leading) {
                         Rectangle()
                             .fill(CodexTheme.border)
                             .frame(width: 1)
@@ -74,11 +75,12 @@ struct ToolTimelineView: View {
                 }
             }
             .background(CodexTheme.canvas)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // Drawn inside the edge, after clipping, so the full line width stays visible.
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(CodexTheme.border)
+                    .strokeBorder(CodexTheme.border, lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .onChange(of: live) { wasLive, isLive in
                 if wasLive && !isLive {
                     open = false
@@ -109,11 +111,10 @@ private struct TimelineStepRow: View {
                 HStack(spacing: 8) {
                     Circle()
                         .fill(dotColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 9, height: 9)
                         .overlay(
                             Circle().stroke(CodexTheme.canvas, lineWidth: 3)
                         )
-                        .padding(.leading, -1)
 
                     Image(systemName: ToolActivity.iconKind(for: step.base).systemName)
                         .font(.ui(11, .medium))
@@ -212,7 +213,7 @@ private struct TimelineStepRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(CodexTheme.border)
+                        .strokeBorder(CodexTheme.border, lineWidth: 1)
                 )
                 .padding(.leading, 22)
                 .padding(.bottom, 6)

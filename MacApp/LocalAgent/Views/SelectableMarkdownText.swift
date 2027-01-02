@@ -153,7 +153,7 @@ final class CopyableResultTextView: NSTextView {
 
 struct MessageCopyButton: View {
     let text: String
-    @State private var copied = false
+    @Binding var copied: Bool
 
     var body: some View {
         Button {

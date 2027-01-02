@@ -13,9 +13,11 @@ struct AgentTask: Identifiable, Codable, Hashable {
     var pinned: Bool
     var createdAt: String
     var updatedAt: String
+    /// Matching message text; only search results carry it.
+    var snippet: String?
 
     enum CodingKeys: String, CodingKey {
-        case id
+        case id, snippet
         case userId = "user_id"
         case title
         case runtimeSessionId = "runtime_session_id"
@@ -347,10 +349,38 @@ struct ContextUsage: Codable {
     var total: Int
     var parts: [String: Int]?
     var contextWindow: Int?
+    var toolCount: Int?
+    var reportedInput: Int?
+    var cacheRead: Int?
+    var topToolResults: [NamedTokens]?
+    var topToolDefs: [NamedTokens]?
 
     enum CodingKeys: String, CodingKey {
         case total, parts
         case contextWindow = "context_window"
+        case toolCount = "tool_count"
+        case reportedInput = "reported_input"
+        case cacheRead = "cache_read"
+        case topToolResults = "top_tool_results"
+        case topToolDefs = "top_tool_defs"
+    }
+}
+
+/// Decodes the server's `["tool name", 1234]` pairs.
+struct NamedTokens: Codable {
+    var name: String
+    var tokens: Int
+
+    init(from decoder: Decoder) throws {
+        var pair = try decoder.unkeyedContainer()
+        name = try pair.decode(String.self)
+        tokens = try pair.decode(Int.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var pair = encoder.unkeyedContainer()
+        try pair.encode(name)
+        try pair.encode(tokens)
     }
 }
 
@@ -358,6 +388,18 @@ struct CompactResult: Codable {
     var cleared: Int
     var before: Int
     var after: Int
+    /// Messages only; system prompt and tool definitions are not recomputed.
+    var breakdown: Breakdown?
+
+    struct Breakdown: Codable {
+        var parts: [String: Int]
+        var topToolResults: [NamedTokens]?
+
+        enum CodingKeys: String, CodingKey {
+            case parts
+            case topToolResults = "top_tool_results"
+        }
+    }
 }
 
 enum ServerStatus: Equatable {

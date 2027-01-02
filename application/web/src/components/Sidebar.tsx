@@ -5,11 +5,11 @@ import { BrandTitle } from "./BrandTitle";
 import type { AppConfig, Task } from "../types";
 import { ConfigDrawer } from "./ConfigDrawer";
 import { TaskListItem } from "./TaskListItem";
-import { GuardrailIcon, LogoutIcon, McpIcon, MemoryIcon, ModelIcon, NewTaskIcon, SkillIcon, CloseIcon, SearchIcon,
+import { GuardrailIcon, LogoutIcon, McpIcon, MemoryIcon, NewTaskIcon, SkillIcon, CloseIcon, SearchIcon,
   ChevronIcon,
   SidebarToggleIcon,} from "./SidebarIcons";
 
-type DrawerKind = "skill" | "mcp" | "model" | null;
+type DrawerKind = "skill" | "mcp" | null;
 
 interface Props {
   userId: string;
@@ -54,10 +54,8 @@ export function Sidebar({
 }: Props) {
   const skillBtnRef = useRef<HTMLButtonElement>(null);
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
-  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const skills = activeTask?.skills ?? config?.default_skills ?? [];
   const mcpServers = activeTask?.mcp_servers ?? config?.default_mcp_servers ?? [];
-  const modelName = activeTask?.model_name ?? config?.default_model ?? "";
   const projectTitle = formatBrandTitle(config?.projectName ?? "agent");
   const brandMenuRef = useRef<HTMLDivElement>(null);
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
@@ -372,19 +370,6 @@ export function Sidebar({
             <McpIcon className="sidebar-icon" />
             <span>MCP ({mcpServers.length})</span>
           </button>
-          <button
-            ref={modelBtnRef}
-            type="button"
-            className={`sidebar-menu-btn${drawer === "model" ? " is-active" : ""}`}
-            aria-expanded={drawer === "model"}
-            aria-haspopup="dialog"
-            title={modelName || "Model"}
-            onClick={() => toggleDrawer("model")}
-            disabled={!activeTask}
-          >
-            <ModelIcon className="sidebar-icon" />
-            <span>{modelName || "Model"}</span>
-          </button>
         </div>
 
         <div className="sidebar-section">
@@ -447,19 +432,6 @@ export function Sidebar({
           selected={mcpServers}
           anchorEl={mcpBtnRef.current}
           onChange={(next) => activeTask && onPatchTask(activeTask.id, { mcp_servers: next })}
-          onClose={onCloseDrawer}
-        />
-      )}
-      {drawer === "model" && config && activeTask && (
-        <ConfigDrawer
-          title="Model"
-          options={config.models}
-          selected={modelName ? [modelName] : []}
-          mode="single"
-          anchorEl={modelBtnRef.current}
-          onChange={(next) =>
-            activeTask && next[0] && onPatchTask(activeTask.id, { model_name: next[0] })
-          }
           onClose={onCloseDrawer}
         />
       )}

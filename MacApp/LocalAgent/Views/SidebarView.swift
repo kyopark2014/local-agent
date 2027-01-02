@@ -13,51 +13,37 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
+            HStack(spacing: 2) {
                 Text("Seyeon")
                     .font(.ui(15, .semibold))
                 Spacer()
-                Button {
+                headerButton("sidebar.left", help: "사이드바 숨기기 (⌘B)") {
                     appState.sidebarVisible = false
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .font(.ui(13))
-                        .foregroundStyle(CodexTheme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help("사이드바 숨기기 (⌘B)")
+                headerButton("magnifyingglass", help: "검색", active: searchOpen) {
+                    if searchOpen {
+                        closeSearch()
+                    } else {
+                        searchOpen = true
+                        searchFocused = true
+                    }
+                }
+                headerButton("rectangle.portrait.and.arrow.right", help: "나가기") {
+                    appState.logOff()
+                }
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, 18)
+            .padding(.trailing, 10)
             .padding(.top, 10)
             .padding(.bottom, 6)
 
-            actionRow(icon: "square.and.pencil", title: "New task") {
-                appState.newTask()
-            }
-            actionRow(icon: "magnifyingglass", title: "Search") {
-                searchOpen.toggle()
-                query = ""
-                searchFocused = searchOpen
+            if searchOpen {
+                searchField
             }
 
-            if searchOpen {
-                TextField("task 검색", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.ui(13))
-                    .focused($searchFocused)
-                    .onExitCommand {
-                        searchOpen = false
-                        query = ""
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(CodexTheme.canvas)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(CodexTheme.border))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+            actionRow(icon: "square.and.pencil", title: "New task") {
+                closeSearch()
+                appState.newTask()
             }
 
             taskList
@@ -75,6 +61,60 @@ struct SidebarView: View {
             let found = await appState.searchTasks(trimmedQuery)
             if !Task.isCancelled { results = found }
         }
+    }
+
+    private func closeSearch() {
+        searchOpen = false
+        query = ""
+    }
+
+    private func headerButton(_ icon: String, help: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.ui(13))
+                .foregroundStyle(CodexTheme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(active ? CodexTheme.selection : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help(help)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.ui(12))
+                .foregroundStyle(CodexTheme.textMuted)
+            TextField("이전 task 검색", text: $query)
+                .textFieldStyle(.plain)
+                .font(.ui(13))
+                .focused($searchFocused)
+                .onExitCommand { closeSearch() }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.ui(11))
+                        .foregroundStyle(CodexTheme.textSecondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("검색어 지우기")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(CodexTheme.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(searchFocused ? CodexTheme.textMuted : CodexTheme.border))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
     }
 
     private func actionRow(icon: String, title: String, action: @escaping () -> Void) -> some View {
@@ -135,19 +175,34 @@ struct SidebarView: View {
 
     private func searchRow(_ task: AgentTask) -> some View {
         Button {
+            closeSearch()
             Task { await appState.openTask(task) }
         } label: {
-            Text(task.title.isEmpty ? "New task" : task.title)
-                .font(.ui(13))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(task.id == appState.activeTaskId ? CodexTheme.selection : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title.isEmpty ? "New task" : task.title)
+                    .font(.ui(13))
+                    .lineLimit(1)
+                if let snippet = task.snippet, !snippet.isEmpty {
+                    Text(snippet.replacingOccurrences(of: "\n", with: " "))
+                        .font(.ui(12))
+                        .foregroundStyle(CodexTheme.textMuted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(task.id == appState.activeTaskId ? CodexTheme.selection : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(CodexTheme.border)
+                .frame(height: 1)
+                .padding(.horizontal, 10)
+        }
     }
 
     private var userRow: some View {
@@ -166,16 +221,6 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .help("설정 (⌘,)")
-            Button {
-                appState.logOff()
-            } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.ui(13))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("나가기")
         }
         .foregroundStyle(CodexTheme.textSecondary)
         .padding(.horizontal, 18)
@@ -259,6 +304,7 @@ struct TaskRow: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
+                .frame(width: 20, height: 20)
                 .focusEffectDisabled()
                 .help("More")
             }

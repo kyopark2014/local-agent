@@ -18,7 +18,7 @@ import {
   setSidebarWidth as persistSidebarWidth,
 } from "./sidebarSettings";
 
-type DrawerKind = "skill" | "mcp" | "model" | null;
+type DrawerKind = "skill" | "mcp" | null;
 
 function sortTasks(tasks: Task[]): Task[] {
   return [...tasks].sort((a, b) => {
@@ -595,6 +595,13 @@ export default function App() {
               context={activeStream.context}
               onSend={handleSend}
               onRagUploadComplete={handleRagUploadComplete}
+              modelName={activeTask?.model_name ?? config?.default_model ?? ""}
+              modelOptions={config?.models ?? []}
+              onModelChange={
+                activeTask
+                  ? (model_name) => void handlePatchTask(activeTask.id, { model_name })
+                  : undefined
+              }
             />
           }
         />

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Local build + run: frontend (npm) then FastAPI (uvicorn) on :8501
-# If port 8501 is already in use, the existing process is stopped first.
+# Local build + run: frontend (npm) then FastAPI (uvicorn) on :8511
+# If port 8511 is already in use, the existing process is stopped first.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=8501
+PORT=8511
 
 cd "$ROOT"
 
