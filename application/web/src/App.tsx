@@ -4,7 +4,7 @@ import { uiError, uiLog } from "./debug";
 import { formatBrandTitle } from "./formatBrandTitle";
 import { useChatStream } from "./hooks/useChatStream";
 import { randomUUID } from "./randomUUID";
-import type { AppConfig, Message, Task } from "./types";
+import type { AppConfig, ContextBreakdown, Message, Task } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
 import { ChatInput } from "./components/ChatInput";
@@ -101,6 +101,18 @@ function stabilizeMessageKeys(prev: Message[], next: Message[]): Message[] {
   });
 }
 
+function latestContextFromMessages(messages: Message[]): ContextBreakdown | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const events = messages[i].tool_events ?? [];
+    for (let j = events.length - 1; j >= 0; j -= 1) {
+      if (events[j].type !== "context") continue;
+      const raw = events[j].data as unknown;
+      if (raw && typeof raw === "object") return raw as ContextBreakdown;
+    }
+  }
+  return undefined;
+}
+
 export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -143,6 +155,7 @@ export default function App() {
   );
   const activeTask = selectedTask ?? draftTask;
   const activeStream = getStreamForTask(activeTaskId);
+  const latestContext = activeStream.context ?? latestContextFromMessages(messages);
 
   useEffect(() => {
     activeTaskIdRef.current = activeTaskId;
@@ -583,7 +596,6 @@ export default function App() {
           streamText={activeStream.streamText}
           streamEvents={activeStream.streamEvents}
           taskTitle={activeTask?.title ?? "New task"}
-          taskId={selectedTask?.id}
           onMenuClick={handleMenuClick}
             sidebarHidden={!isMobileViewport && sidebarCollapsed}
           footer={
@@ -592,7 +604,9 @@ export default function App() {
               waiting={activeStream.streaming}
               streamEvents={activeStream.streamEvents}
               streamText={activeStream.streamText}
-              context={activeStream.context}
+              context={latestContext}
+              taskId={activeTaskId}
+              compactTaskId={activeTaskId && !(activeStream.streaming) ? activeTaskId : undefined}
               onSend={handleSend}
               onRagUploadComplete={handleRagUploadComplete}
               modelName={activeTask?.model_name ?? config?.default_model ?? ""}

@@ -6,12 +6,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  CSSProperties,
+  useCallback,
 } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 
 import type { ContextBreakdown, ToolEvent } from "../types";
-import { AgentActivityStrip } from "./AgentActivityStrip";
+import { AgentActivityStrip, ContextBar, fmt } from "./AgentActivityStrip";
 import { ConfigDrawer } from "./ConfigDrawer";
 import { ChevronIcon } from "./SidebarIcons";
 interface AttachedImage {
@@ -30,6 +32,10 @@ interface Props {
   streamText?: string;
   /** Latest per-request token breakdown for the running agent. */
   context?: ContextBreakdown;
+  /** Open task; Compact state is reset when it changes. */
+  taskId?: string | null;
+  /** Set when Compact is available for the open task. */
+  compactTaskId?: string;
 
   onSend: (text: string, files?: string[]) => void;
   onRagUploadComplete?: (message: string) => void;
@@ -52,12 +58,185 @@ function extensionFromMime(mime: string): string {
   return ".png";
 }
 
+function contextUsageLabel(context: ContextBreakdown): string {
+  if (context.context_window && context.context_window > 0) {
+    return `${Math.round((context.total / context.context_window) * 100)}%`;
+  }
+  return fmt(context.total);
+}
+
+const CONTEXT_POPOVER_MARGIN = 16;
+const CONTEXT_POPOVER_WIDTH = 420;
+const CONTEXT_POPOVER_GAP = 10;
+const CONTEXT_POPOVER_ARROW_INSET = 16;
+
+function ContextUsageButton({
+  context,
+  compactTaskId,
+}: {
+  context: ContextBreakdown;
+  compactTaskId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  // The popover stays mounted (hidden) after first open to keep Compact progress and result.
+  const [mounted, setMounted] = useState(false);
+  const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
+  const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const shown = compacted ?? context;
+  const label = contextUsageLabel(shown);
+
+  useEffect(() => {
+    setCompacted(null);
+  }, [context]);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current != null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const openPopover = useCallback(() => {
+    clearCloseTimer();
+    setMounted(true);
+    setOpen(true);
+  }, [clearCloseTimer]);
+
+  const scheduleClose = useCallback(() => {
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => setOpen(false), 120);
+  }, [clearCloseTimer]);
+
+  const updatePopoverPosition = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const btn = root.querySelector(".chat-context-btn") ?? root;
+    const btnRect = btn.getBoundingClientRect();
+    const width = Math.min(
+      CONTEXT_POPOVER_WIDTH,
+      window.innerWidth - CONTEXT_POPOVER_MARGIN * 2,
+    );
+    const btnCenter = btnRect.left + btnRect.width / 2;
+    let left = btnCenter - width / 2;
+    if (left < CONTEXT_POPOVER_MARGIN) left = CONTEXT_POPOVER_MARGIN;
+    if (left + width > window.innerWidth - CONTEXT_POPOVER_MARGIN) {
+      left = Math.max(
+        CONTEXT_POPOVER_MARGIN,
+        window.innerWidth - CONTEXT_POPOVER_MARGIN - width,
+      );
+    }
+    const arrowX = Math.min(
+      Math.max(btnCenter - left, CONTEXT_POPOVER_ARROW_INSET),
+      width - CONTEXT_POPOVER_ARROW_INSET,
+    );
+    const height = popoverRef.current?.offsetHeight ?? 0;
+    if (height === 0) {
+      window.requestAnimationFrame(updatePopoverPosition);
+    }
+    let bottom = window.innerHeight - btnRect.top + CONTEXT_POPOVER_GAP;
+    if (height > 0) {
+      const top = window.innerHeight - bottom - height;
+      if (top < CONTEXT_POPOVER_MARGIN) {
+        bottom = Math.max(
+          CONTEXT_POPOVER_MARGIN,
+          window.innerHeight - CONTEXT_POPOVER_MARGIN - height,
+        );
+      }
+    }
+    setPopoverStyle({
+      position: "fixed",
+      left,
+      width,
+      bottom,
+      ["--context-arrow-x" as string]: `${arrowX}px`,
+    } as CSSProperties);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePopoverPosition();
+    window.addEventListener("resize", updatePopoverPosition);
+    window.addEventListener("scroll", updatePopoverPosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePopoverPosition);
+      window.removeEventListener("scroll", updatePopoverPosition, true);
+    };
+  }, [open, updatePopoverPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: MouseEvent) {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target)) return;
+      if ((target as Element).closest?.(".chat-context-popover")) return;
+      setOpen(false);
+    }
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`chat-context-usage${open ? " is-open" : ""}`}
+      onMouseEnter={openPopover}
+      onMouseLeave={scheduleClose}
+    >
+      <button
+        type="button"
+        className="chat-context-btn"
+        title="컨텍스트 사용량"
+        aria-label={`컨텍스트 사용량 ${label}`}
+        aria-expanded={open}
+        onClick={openPopover}
+        onFocus={openPopover}
+      >
+        {label}
+      </button>
+      {mounted
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="chat-context-popover"
+              style={open ? popoverStyle : { display: "none" }}
+              role="dialog"
+              aria-label="컨텍스트 상세"
+              onMouseEnter={openPopover}
+              onMouseLeave={scheduleClose}
+            >
+              <ContextBar
+                context={shown}
+                compactTaskId={compactTaskId}
+                onContextChange={setCompacted}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
 export function ChatInput({
   disabled,
   waiting = false,
   streamEvents = [],
   streamText = "",
   context,
+  taskId,
+  compactTaskId,
   onSend,
   onRagUploadComplete,
   modelName = "",
@@ -460,6 +639,13 @@ export function ChatInput({
             </button>
           </div>
           <div className="chat-input-actions">
+            {context ? (
+              <ContextUsageButton
+                key={taskId ?? undefined}
+                context={context}
+                compactTaskId={waiting ? undefined : compactTaskId}
+              />
+            ) : null}
             {onModelChange && (
               <button
                 ref={modelBtnRef}
@@ -502,6 +688,7 @@ export function ChatInput({
           options={modelOptions}
           selected={modelName ? [modelName] : []}
           mode="single"
+          variant="menu"
           anchorEl={modelBtnRef.current}
           onChange={(next) => next[0] && onModelChange(next[0])}
           onClose={() => setModelOpen(false)}

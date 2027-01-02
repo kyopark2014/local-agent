@@ -11,7 +11,6 @@ interface Props {
   streamText: string;
   streamEvents: ToolEvent[];
   taskTitle: string;
-  taskId?: string | null;
   onMenuClick?: () => void;
   sidebarHidden?: boolean;
   footer?: ReactNode;
@@ -24,7 +23,6 @@ export function ChatThread({
   streamText,
   streamEvents,
   taskTitle,
-  taskId,
   onMenuClick,
   sidebarHidden = false,
   footer,
@@ -63,17 +61,16 @@ export function ChatThread({
           )}
           {!loading && messages.length === 0 && !streaming && (
             <div className="empty-state">
-              <p>Amazon Bedrock AgentCore 기반 에이전트입니다.</p>
-              <p>메뉴에서 Skill과 MCP를, 입력창에서 모델을 고르고 대화를 시작하세요.</p>
+              <p className="empty-state-title">Amazon Bedrock AgentCore 기반 에이전트입니다.</p>
+              <p className="empty-state-sub">
+                메뉴에서 Skill과 MCP를, 입력창에서 모델을 고르고 대화를 시작하세요.
+              </p>
             </div>
           )}
-          {messages.map((m, i) => (
+          {messages.map((m) => (
             <MessageFromRecord
               key={m.id}
               message={m}
-              compactTaskId={
-                taskId && !streaming && i === messages.length - 1 ? taskId : undefined
-              }
             />
           ))}
           {streaming && (

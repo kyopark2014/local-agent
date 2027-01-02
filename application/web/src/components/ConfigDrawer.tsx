@@ -9,6 +9,8 @@ interface Props {
   mode?: "multi" | "single";
   onChange: (next: string[]) => void;
   onClose: () => void;
+  /** "menu" is a compact macOS-style list for the composer model picker. */
+  variant?: "default" | "menu";
 }
 
 const MENU_GAP = 8;
@@ -22,7 +24,9 @@ export function ConfigDrawer({
   mode = "multi",
   onChange,
   onClose,
+  variant = "default",
 }: Props) {
+  const isMenu = variant === "menu";
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{
     left: number;
@@ -47,12 +51,12 @@ export function ConfigDrawer({
   function updatePosition() {
     if (!anchorEl) return;
     const rect = anchorEl.getBoundingClientRect();
-    const width = Math.max(rect.width, 240);
-    const left = Math.min(
-      Math.max(8, rect.left),
-      window.innerWidth - width - 8,
-    );
-    const top = rect.top - MENU_GAP;
+    // The menu is right-aligned to its button and sized by its content.
+    const width = isMenu ? 0 : Math.max(rect.width, 240);
+    const left = isMenu
+      ? Math.min(rect.right, window.innerWidth - 8)
+      : Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    const top = rect.top - (isMenu ? 6 : MENU_GAP);
     const maxHeight = Math.min(MENU_MAX_HEIGHT, Math.max(120, top - 8));
     setPosition({ left, top, width, maxHeight });
   }
@@ -94,17 +98,18 @@ export function ConfigDrawer({
   return createPortal(
     <div
       ref={menuRef}
-      className="config-popover"
-      role="dialog"
+      className={`config-popover${isMenu ? " is-menu" : ""}`}
+      role={isMenu ? "menu" : "dialog"}
       aria-label={title}
       style={{
         left: position.left,
         top: position.top,
-        width: position.width,
+        width: isMenu ? "max-content" : position.width,
+        transform: isMenu ? "translate(-100%, -100%)" : undefined,
         maxHeight: position.maxHeight,
       }}
     >
-      <div className="config-popover-header">{title}</div>
+      {isMenu ? null : <div className="config-popover-header">{title}</div>}
       <div className="config-popover-list">
         {options.length === 0 ? (
           <div className="config-popover-empty">선택할 항목이 없습니다.</div>
@@ -121,8 +126,15 @@ export function ConfigDrawer({
                   aria-checked={isSelected}
                   onClick={() => toggle(option)}
                 >
+                  {isMenu ? (
+                    <span className="config-popover-check" aria-hidden="true">
+                      {isSelected ? "✓" : ""}
+                    </span>
+                  ) : null}
                   <span>{option}</span>
-                  {isSelected && <span className="config-popover-check" aria-hidden="true">✓</span>}
+                  {!isMenu && isSelected ? (
+                    <span className="config-popover-check" aria-hidden="true">✓</span>
+                  ) : null}
                 </button>
               );
             }
