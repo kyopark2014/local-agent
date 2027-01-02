@@ -14,6 +14,9 @@ final class AppState: ObservableObject {
     @Published var tasks: [AgentTask] = []
     @Published var activeTaskId: String?
     @Published var messages: [ChatMessage] = []
+    /// Task whose history is being fetched after it was selected.
+    @Published private var loadingTaskId: String?
+    var isLoadingMessages: Bool { loadingTaskId != nil && loadingTaskId == activeTaskId }
     /// taskId → in-flight stream (agent-skills `streamsByTaskId`와 동일)
     @Published private var streamsByTaskId: [String: TaskStreamState] = [:]
     @Published var errorMessage: String?
@@ -227,10 +230,19 @@ final class AppState: ObservableObject {
     }
 
     func selectTask(_ id: String) async {
+        // Reselecting the task on screen refreshes it in place.
+        let switching = id != activeTaskId || messages.isEmpty
         activeTaskId = id
         draftTask = nil
+        if switching {
+            messages = []
+            loadingTaskId = id
+            // Let the spinner reach the screen before a long history is laid out.
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         // 다른 task 스트림은 유지 — UI는 activeTaskId 기준 스트림만 표시
         await loadMessages(for: id)
+        if loadingTaskId == id { loadingTaskId = nil }
     }
 
     func loadMessages(for taskId: String) async {
@@ -299,10 +311,10 @@ final class AppState: ObservableObject {
             queuedByTaskId[id] = nil
             clearStream(id)
             if activeTaskId == id {
-                activeTaskId = tasks.first?.id
-                if let next = activeTaskId {
-                    await loadMessages(for: next)
+                if let next = tasks.first?.id {
+                    await selectTask(next)
                 } else {
+                    activeTaskId = nil
                     newTask()
                 }
             }

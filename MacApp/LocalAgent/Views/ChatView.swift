@@ -71,7 +71,9 @@ struct ChatView: View {
 
     private var messageList: some View {
         Group {
-            if appState.messages.isEmpty && !appState.isStreaming {
+            if appState.isLoadingMessages {
+                loadingState
+            } else if appState.messages.isEmpty && !appState.isStreaming {
                 emptyState
             } else {
                 ScrollViewReader { proxy in
@@ -122,6 +124,18 @@ struct ChatView: View {
                 .id(appState.activeTaskId)
             }
         }
+    }
+
+    private var loadingState: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.regular)
+            Text("메시지를 불러오는 중…")
+                .font(.ui(14))
+                .foregroundStyle(CodexTheme.textMuted)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CodexTheme.canvas)
     }
 
     private var emptyState: some View {
@@ -397,6 +411,7 @@ struct ChatView: View {
 
     private var canSend: Bool {
         inputEnabled
+            && !appState.isLoadingMessages
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !appState.pendingAttachments.isEmpty)
     }
