@@ -34,6 +34,13 @@ class Skill:
     description: str
     instructions: str
     path: str
+    # "local" (filesystem) or "mcp:<server>" (Skills over MCP)
+    origin: str = "local"
+    uri: Optional[str] = None
+    # Retained skills/list entry for lazy verified load (SEP-2640).
+    connection: Optional[dict] = None
+    frontmatter: Optional[dict] = None
+    resources: list | str | None = None
 
 class SkillManager:
     """Discovers, loads and selects Agent Skills following the Anthropic spec."""
@@ -106,7 +113,32 @@ class SkillManager:
     def get_skill_instructions(self, name: str) -> Optional[str]:
         """Return full instructions for a skill (loaded on demand)."""
         skill = self.registry.get(name)
-        return skill.instructions if skill else None
+        if not skill:
+            return None
+        if not skill.origin.startswith("mcp:"):
+            return skill.instructions
+
+        server = skill.origin.split(":", 1)[1]
+        if not skill.instructions:
+            # resources/read on first use, verified against the retained manifest.
+            import mcp_skills
+
+            try:
+                skill.instructions = mcp_skills.load_verified_skill_md_sync(
+                    skill.connection,
+                    uri=skill.uri,
+                    resources=skill.resources,
+                    expected_frontmatter=skill.frontmatter,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to load MCP skill {name}: {e}")
+                return f"Failed to load skill '{name}' from MCP server '{server}': {e}"
+            logger.info(f"Loaded MCP skill {name} from {server} (verified)")
+        return (
+            f"This skill was loaded via Skills over MCP from server '{server}'.\n"
+            f"Follow the instructions below using that server's MCP tools.\n\n"
+            f"{skill.instructions}"
+        )
 
 # define global skill_managers
 skill_managers: dict[str, SkillManager] = {}
@@ -136,7 +168,42 @@ def register_plugin_skills(plugin_name: str):
     skill_manager.discover_plugin_skills(skills_dir)
 
 
-def get_skill_info(skill_list: list) -> list:
+def register_mcp_skills(entries: list[dict]) -> list[str]:
+    """Replace the MCP skills in the base registry with these (metadata only).
+
+    Returns the registered names. A name already taken is prefixed with its server.
+    """
+    skill_manager = skill_managers.get("base")
+    if skill_manager is None:
+        skill_manager = SkillManager(SKILLS_DIR)
+        skill_managers["base"] = skill_manager
+    registry = skill_manager.registry
+
+    # Drop skills of servers that are no longer selected.
+    for key in [k for k, s in registry.items() if s.origin.startswith("mcp:")]:
+        del registry[key]
+
+    names: list[str] = []
+    for item in entries:
+        name = item["name"]
+        if name in registry:
+            name = f"{item['server']}:{name}"
+        registry[name] = Skill(
+            name=name,
+            description=item["description"],
+            instructions="",
+            path=item["path"],
+            origin=item["origin"],
+            uri=item["uri"],
+            connection=item["connection"],
+            frontmatter=item["frontmatter"],
+            resources=item["resources"],
+        )
+        names.append(name)
+    return names
+
+
+def get_skill_info(skill_list: list, mcp_skill_names: list | None = None) -> list:
     skill_manager = skill_managers.get('base')
     if skill_manager is None:
         # The constructor already scans SKILLS_DIR; a second scan is a no-op rewrite.
@@ -150,7 +217,7 @@ def get_skill_info(skill_list: list) -> list:
     
     skill_info = []
     for s in registry.values():
-        if s.name in skill_list:
+        if s.name in skill_list or s.name in (mcp_skill_names or []):
             skill_info.append({"name": s.name, "description": s.description})
         
     return skill_info
@@ -234,7 +301,9 @@ MEMORY_RECALL_GUIDANCE = (
 SKILL_USAGE_GUIDE = (
     "\n## Skill 사용 가이드\n"
     "위의 <available_skills>에 나열된 skill이 사용자의 요청과 관련될 때:\n"
-    "1. 먼저 get_skill_instructions 도구로 해당 skill의 상세 지침을 로드하세요.\n"
+    "1. 먼저 get_skill_instructions(plugin_name=\"base\", "
+    "skill_name=\"<available_skills의 name>\")로 해당 skill의 상세 지침을 로드하세요. "
+    "MCP 도구를 바로 호출할 수 있어도 관련 skill이 있으면 지침을 먼저 로드합니다.\n"
     "2. **중요: 지침을 읽기 전에 어떤 작업을 할지 단정짓지 마세요.** "
     "skill의 description에 서브커맨드(query, path, explain 등)가 있다면, "
     "사용자 명령의 서브커맨드를 정확히 파악한 후 그에 맞는 동작을 설명하세요.\n"

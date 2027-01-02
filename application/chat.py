@@ -2045,15 +2045,29 @@ async def create_agent(
         memory_params["env"] = env
         logger.info(f"memory MCP AGENTCORE_USER_ID={user_id}")
 
+    import mcp_skills
+
+    mcp_skill_entries: list = []
     if server_params:
         # Start servers together. Wall time follows the slowest server, not the sum.
         init_sem = asyncio.Semaphore(_MCP_INIT_CONCURRENCY)
 
-        async def _load_one(server_name: str, params: dict) -> tuple[str, list]:
+        async def _load_one(server_name: str, params: dict) -> tuple[str, list, list]:
             async with init_sem:
                 async with MCPAdapter({"mcpServers": {server_name: params}}) as adapter:
                     logger.info(f"MCP client initialized for server: {server_name}")
-                    return server_name, await adapter.list_tools()
+                    mcp_tools = await adapter.list_tools()
+                    # Skills over MCP: metadata only, on the same connection.
+                    try:
+                        skill_entries = await mcp_skills.discover_skills_from_connected_client(
+                            adapter.client, server_name, params
+                        )
+                    except Exception as skill_exc:
+                        logger.warning(
+                            f"MCP skills discovery failed for {server_name}: {skill_exc}"
+                        )
+                        skill_entries = []
+                    return server_name, mcp_tools, skill_entries
 
         load_results = await asyncio.gather(
             *[_load_one(server_name, params) for server_name, params in server_params.items()],
@@ -2066,7 +2080,8 @@ async def create_agent(
                     logger.error(f"  cause: {loaded.__cause__}")
                 logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
                 continue
-            _name, mcp_tools = loaded
+            _name, mcp_tools, skill_entries = loaded
+            mcp_skill_entries.extend(skill_entries)
             for tool in mcp_tools:
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
@@ -2076,7 +2091,8 @@ async def create_agent(
         
     tools.extend(skill.get_skill_tools())
 
-    skill_info = skill.get_skill_info(skill_list)
+    mcp_skill_names = skill.register_mcp_skills(mcp_skill_entries)
+    skill_info = skill.get_skill_info(skill_list, mcp_skill_names)
     logger.info(f"skill_info: {skill_info}")
 
     system_prompt = skill.build_skill_prompt(skill_info)
