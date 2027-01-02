@@ -594,7 +594,8 @@ final class AppState: ObservableObject {
                         data: event.data,
                         mcpServer: event.mcpServer,
                         skillName: event.skillName,
-                        receivedAt: event.receivedAt ?? Date().timeIntervalSince1970 * 1000
+                        receivedAt: event.receivedAt ?? Date().timeIntervalSince1970 * 1000,
+                        mcpApp: event.mcpApp
                     ),
                     into: &state
                 )

@@ -283,6 +283,27 @@ final class APIClient {
         return try await perform(request)
     }
 
+    func mcpAppResource(server: String, uri: String) async throws -> McpAppResource {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("api/mcp-apps/resource"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "server", value: server),
+            URLQueryItem(name: "uri", value: uri),
+        ]
+        guard let url = components?.url else { throw APIError.invalidURL }
+        return try await perform(URLRequest(url: url))
+    }
+
+    func mcpAppCallTool(server: String, tool: String, arguments: [String: Any]) async throws -> Any {
+        let result: AnyCodable = try await post(
+            "/api/mcp-apps/call-tool",
+            body: ["server": server, "tool": tool, "arguments": arguments]
+        )
+        return result.value
+    }
+
     private func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
         let url = try url(path)
         var request = URLRequest(url: url)

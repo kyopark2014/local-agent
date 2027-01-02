@@ -259,6 +259,8 @@ def _map_sink_event(event: dict[str, Any]) -> dict[str, Any] | None:
                 "toolUseId": _normalize_tool_use_id(event.get("toolUseId", "")),
                 "data": result_match.group(1),
             }
+            if event.get("mcpApp"):
+                mapped["mcpApp"] = event["mcpApp"]
             if event.get("mcpServer"):
                 mapped["mcpServer"] = event["mcpServer"]
             if event.get("skillName"):

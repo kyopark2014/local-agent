@@ -762,6 +762,12 @@ struct AssistantTimelineView: View {
                             .padding(.bottom, 6)
                     case .tools(let group):
                         ToolTimelineView(events: group, live: live)
+                        ForEach(group.filter { $0.mcpApp != nil }) { event in
+                            if let app = event.mcpApp {
+                                McpAppView(app: app, heightKey: event.id)
+                                    .id("\(event.id)-\(CodexTheme.appearance.rawValue)")
+                            }
+                        }
                     }
                 }
             } else {

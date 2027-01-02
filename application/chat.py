@@ -16,6 +16,7 @@ import identity_tool_interceptor
 import mcp_config
 import skill
 import run_cancel
+import mcp_apps
 
 from langchain_core.documents import Document
 from urllib import parse
@@ -29,6 +30,7 @@ from botocore.exceptions import ClientError
 from langchain_core.prompts import MessagesPlaceholder, ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, AIMessageChunk
+from fastmcp import Client as FastMCPClient
 from langchain.mcp import MCPAdapter
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.checkpoint.memory import MemorySaver
@@ -2042,7 +2044,11 @@ async def create_agent(
 
         async def _load_one(server_name: str, params: dict) -> tuple[str, list, list]:
             async with init_sem:
-                async with MCPAdapter({"mcpServers": {server_name: params}}) as adapter:
+                client = FastMCPClient(
+                    {"mcpServers": {server_name: params}},
+                    extensions=[mcp_apps.client_extension()],
+                )
+                async with MCPAdapter(client) as adapter:
                     logger.info(f"MCP client initialized for server: {server_name}")
                     mcp_tools = await adapter.list_tools()
                     # Skills over MCP: metadata only, on the same connection.
@@ -2069,6 +2075,7 @@ async def create_agent(
                 logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
                 continue
             _name, mcp_tools, skill_entries = loaded
+            mcp_apps.register_tools(_name, mcp_tools)
             mcp_skill_entries.extend(skill_entries)
             mcp_tools = [tool for tool in mcp_tools if not _is_app_only_tool(tool)]
             for tool in mcp_tools:
@@ -2127,8 +2134,12 @@ def _notify_stream(notification_queue, message: str) -> None:
         notification_queue.stream(message)
 
 
-def _notify_tool(notification_queue, tool_use_id: str, message: str) -> None:
-    if notification_queue is not None:
+def _notify_tool(notification_queue, tool_use_id: str, message: str, mcp_app=None) -> None:
+    if notification_queue is None:
+        return
+    if mcp_app:
+        notification_queue.tool_update(tool_use_id, message, mcp_app=mcp_app)
+    else:
         notification_queue.tool_update(tool_use_id, message)
 
 
@@ -2450,6 +2461,12 @@ async def run_langgraph_agent(
                 notification_queue,
                 toolUseId or tool_name,
                 f"Tool Result: {toolResult}",
+                mcp_app=mcp_apps.build_app_payload(
+                    tool_name,
+                    toolResult,
+                    getattr(message, "artifact", None),
+                    tool_input_list.get(toolUseId),
+                ) if getattr(message, "status", "") != "error" else None,
             )
 
             content, urls, refs = get_tool_info(tool_name, toolResult)

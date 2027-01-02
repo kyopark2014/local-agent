@@ -42,6 +42,7 @@ struct ToolEvent: Identifiable, Codable, Hashable {
     var skillName: String?
     /// Epoch milliseconds when the server first saw this call/result.
     var receivedAt: Double?
+    var mcpApp: McpApp?
 
     var id: String {
         if let toolUseId, !toolUseId.isEmpty {
@@ -59,7 +60,7 @@ struct ToolEvent: Identifiable, Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case type, tool, input, data
         case toolUseId = "toolUseId"
-        case mcpServer, skillName, receivedAt
+        case mcpServer, skillName, receivedAt, mcpApp
     }
 
     init(
@@ -70,7 +71,8 @@ struct ToolEvent: Identifiable, Codable, Hashable {
         data: String? = nil,
         mcpServer: String? = nil,
         skillName: String? = nil,
-        receivedAt: Double? = nil
+        receivedAt: Double? = nil,
+        mcpApp: McpApp? = nil
     ) {
         self.type = type
         self.tool = tool
@@ -80,6 +82,7 @@ struct ToolEvent: Identifiable, Codable, Hashable {
         self.mcpServer = mcpServer
         self.skillName = skillName
         self.receivedAt = receivedAt
+        self.mcpApp = mcpApp
     }
 
     init(from decoder: Decoder) throws {
@@ -92,6 +95,7 @@ struct ToolEvent: Identifiable, Codable, Hashable {
         mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
         skillName = try container.decodeIfPresent(String.self, forKey: .skillName)
         receivedAt = try decodeFlexibleMillis(from: container, forKey: .receivedAt)
+        mcpApp = try? container.decodeIfPresent(McpApp.self, forKey: .mcpApp)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -104,7 +108,38 @@ struct ToolEvent: Identifiable, Codable, Hashable {
         try container.encodeIfPresent(mcpServer, forKey: .mcpServer)
         try container.encodeIfPresent(skillName, forKey: .skillName)
         try container.encodeIfPresent(receivedAt, forKey: .receivedAt)
+        try container.encodeIfPresent(mcpApp, forKey: .mcpApp)
     }
+}
+
+/// A tool result that has its own UI (MCP Apps).
+struct McpApp: Codable, Hashable {
+    var resourceUri: String
+    var mcpServer: String
+    var tool: String
+    var toolInput: AnyCodable?
+    var toolResult: AnyCodable?
+
+    // One result per tool call, so the (large) payload is not compared on every redraw.
+    static func == (lhs: McpApp, rhs: McpApp) -> Bool {
+        lhs.resourceUri == rhs.resourceUri && lhs.mcpServer == rhs.mcpServer && lhs.tool == rhs.tool
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(resourceUri)
+        hasher.combine(mcpServer)
+        hasher.combine(tool)
+    }
+}
+
+struct McpAppResource: Codable {
+    struct CSP: Codable {
+        var resourceDomains: [String]?
+        var connectDomains: [String]?
+        var frameDomains: [String]?
+    }
+    var html: String
+    var csp: CSP?
 }
 
 struct ChatMessage: Identifiable, Codable, Hashable {
@@ -187,12 +222,13 @@ struct StreamEvent: Codable {
     var mcpServer: String?
     var skillName: String?
     var receivedAt: Double?
+    var mcpApp: McpApp?
 
     enum CodingKeys: String, CodingKey {
         case type, data, content, images, tool, input
         case toolEvents = "tool_events"
         case toolUseId = "toolUseId"
-        case mcpServer, skillName, receivedAt
+        case mcpServer, skillName, receivedAt, mcpApp
     }
 
     init(from decoder: Decoder) throws {
@@ -208,6 +244,7 @@ struct StreamEvent: Codable {
         mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
         skillName = try container.decodeIfPresent(String.self, forKey: .skillName)
         receivedAt = try decodeFlexibleMillis(from: container, forKey: .receivedAt)
+        mcpApp = try? container.decodeIfPresent(McpApp.self, forKey: .mcpApp)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -223,6 +260,7 @@ struct StreamEvent: Codable {
         try container.encodeIfPresent(mcpServer, forKey: .mcpServer)
         try container.encodeIfPresent(skillName, forKey: .skillName)
         try container.encodeIfPresent(receivedAt, forKey: .receivedAt)
+        try container.encodeIfPresent(mcpApp, forKey: .mcpApp)
     }
 }
 
