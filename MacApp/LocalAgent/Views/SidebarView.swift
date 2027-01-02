@@ -235,10 +235,11 @@ struct TaskRow: View {
 
     @State private var isHovered = false
     @State private var isRenaming = false
+    @State private var isConfirmingDelete = false
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
 
-    private var showActions: Bool { !isRenaming && (isHovered || selected) }
+    private var showActions: Bool { !isRenaming && (isHovered || selected || isConfirmingDelete) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -266,22 +267,27 @@ struct TaskRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        isConfirmingDelete = false
                         Task { await appState.selectTask(task.id) }
                     }
             }
 
             if showActions {
-                Button {
-                    Task { await appState.deleteTask(task.id) }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.ui(11))
-                        .foregroundStyle(CodexTheme.textMuted)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+                if isConfirmingDelete {
+                    deleteConfirmation
+                } else {
+                    Button {
+                        isConfirmingDelete = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.ui(11))
+                            .foregroundStyle(CodexTheme.textMuted)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Delete")
                 }
-                .buttonStyle(.plain)
-                .help("Delete")
 
                 Menu {
                     Button {
@@ -314,7 +320,7 @@ struct TaskRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected || isHovered || isRenaming ? CodexTheme.selection : Color.clear)
+        .background(selected || isHovered || isRenaming || isConfirmingDelete ? CodexTheme.selection : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .onHover { hovering in
             isHovered = hovering
@@ -326,7 +332,43 @@ struct TaskRow: View {
         }
     }
 
+    /// Inline "취소 / 삭제" shown in place of the trash icon.
+    private var deleteConfirmation: some View {
+        HStack(spacing: 2) {
+            confirmationButton("취소", text: CodexTheme.textPrimary, fill: .clear) {
+                isConfirmingDelete = false
+            }
+            confirmationButton("삭제", text: .white, fill: Color(red: 0.94, green: 0.33, blue: 0.33)) {
+                isConfirmingDelete = false
+                Task { await appState.deleteTask(task.id) }
+            }
+        }
+        .padding(2)
+        .background(CodexTheme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CodexTheme.border, lineWidth: 1))
+        .fixedSize()
+    }
+
+    private func confirmationButton(
+        _ title: String, text: Color, fill: Color, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(12, .medium))
+                .foregroundStyle(text)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(fill)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+
     private func beginRename() {
+        isConfirmingDelete = false
         renameDraft = task.title
         isRenaming = true
         DispatchQueue.main.async {
