@@ -131,6 +131,7 @@ private struct TimelineStepRow: View {
                             .font(.ui(12, .semibold))
                             .foregroundStyle(CodexTheme.textPrimary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                     }
 
                     Spacer(minLength: 8)

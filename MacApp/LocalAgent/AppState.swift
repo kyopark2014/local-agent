@@ -112,6 +112,7 @@ final class AppState: ObservableObject {
     }
 
     private func clearStream(_ taskId: String) {
+        pendingTokens[taskId] = nil
         streamsByTaskId.removeValue(forKey: taskId)
     }
     func zoomIn() {
@@ -521,16 +522,42 @@ final class AppState: ObservableObject {
         return !failed
     }
 
+    /// Latest reply text not yet drawn. Each token carries the whole segment so far,
+    /// so redrawing at intervals loses nothing.
+    private var pendingTokens: [String: String] = [:]
+    private let tokenInterval = Duration.milliseconds(80)
+
+    private func queueToken(_ data: String, for taskId: String) {
+        if let pending = pendingTokens[taskId] {
+            // A new segment started: keep the finished one.
+            if isSegmentReset(previous: pending, next: data) { applyPendingToken(taskId) }
+        }
+        let scheduled = pendingTokens[taskId] != nil
+        pendingTokens[taskId] = data
+        guard !scheduled else { return }
+        Task {
+            try? await Task.sleep(for: tokenInterval)
+            applyPendingToken(taskId)
+        }
+    }
+
+    private func applyPendingToken(_ taskId: String) {
+        guard let data = pendingTokens.removeValue(forKey: taskId) else { return }
+        patchStream(taskId) { state in
+            if isSegmentReset(previous: state.text, next: data) {
+                flushTextSegment(taskId: taskId, state: &state)
+            }
+            state.text = data
+        }
+    }
+
     private func handleStreamEvent(taskId: String, event: StreamEvent) {
+        // Keep event order: draw the waiting text before anything else.
+        if event.type != "token" { applyPendingToken(taskId) }
         switch event.type {
         case "token":
             if let data = event.data {
-                patchStream(taskId) { state in
-                    if isSegmentReset(previous: state.text, next: data) {
-                        flushTextSegment(taskId: taskId, state: &state)
-                    }
-                    state.text = data
-                }
+                queueToken(data, for: taskId)
             }
         case "text":
             if let data = event.data {
@@ -673,8 +700,12 @@ final class AppState: ObservableObject {
             state.events[idx] = merged
             return
         }
+        // Match by name only for a call without an id of its own; calls with
+        // different ids are separate, even for the same tool.
+        let hasCallId = { (e: ToolEvent) in !(e.toolUseId ?? "").isEmpty && e.toolUseId != e.tool }
         if event.type == "tool", let name = event.tool,
-           let idx = state.events.firstIndex(where: { $0.type == "tool" && $0.tool == name }) {
+           let idx = state.events.lastIndex(where: { $0.type == "tool" && $0.tool == name }),
+           !(hasCallId(event) && hasCallId(state.events[idx])) {
             var merged = event
             if let existing = state.events[idx].receivedAt {
                 merged.receivedAt = existing
@@ -705,7 +736,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Paste screenshot / clipboard image → S3 (`/api/files/upload`) → chat attachment.
+    /// Paste screenshot / clipboard image → local file (`/api/files/upload`) → chat attachment.
     func attachPastedImage(_ image: NSImage) async {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff),

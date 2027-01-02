@@ -123,6 +123,12 @@ def _set_final_text_in_timeline(
     timeline.append({"type": "text", "data": stripped})
 
 
+def _has_call_id(event: dict[str, Any]) -> bool:
+    """False when the event carries no id of its own (empty, or the tool name)."""
+    tool_use_id = event.get("toolUseId")
+    return bool(tool_use_id) and tool_use_id != event.get("tool")
+
+
 def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]) -> None:
     if mapped["type"] == "info":
         data = str(mapped.get("data", ""))
@@ -140,18 +146,23 @@ def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]
                 tool_events[i] = mapped
                 return
         if mapped["type"] == "tool":
+            # Match by name only for a call without an id. Calls with different
+            # ids are separate, even for the same tool.
             tool_name = mapped.get("tool")
             if tool_name:
                 for i in range(len(tool_events) - 1, -1, -1):
                     existing = tool_events[i]
-                    if existing.get("type") == "tool" and existing.get("tool") == tool_name:
-                        if existing.get("receivedAt"):
-                            mapped["receivedAt"] = existing["receivedAt"]
-                        if mapped.get("toolUseId") and mapped["toolUseId"] != tool_name:
-                            tool_events[i] = mapped
-                        else:
-                            tool_events[i] = {**existing, **mapped}
-                        return
+                    if existing.get("type") != "tool" or existing.get("tool") != tool_name:
+                        continue
+                    if _has_call_id(existing) and _has_call_id(mapped):
+                        break
+                    if existing.get("receivedAt"):
+                        mapped["receivedAt"] = existing["receivedAt"]
+                    if _has_call_id(mapped):
+                        tool_events[i] = mapped
+                    else:
+                        tool_events[i] = {**existing, **mapped, "toolUseId": existing.get("toolUseId")}
+                    return
     tool_events.append(mapped)
 
 

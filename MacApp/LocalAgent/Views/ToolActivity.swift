@@ -1,7 +1,7 @@
 import Foundation
 
 enum ToolIconKind {
-    case web, search, fileRead, fileWrite, terminal, code, upload, note, memory, clock, image, load, skill, generic
+    case web, search, fileRead, fileWrite, terminal, code, upload, note, memory, clock, image, load, skill, folder, generic
 
     var systemName: String {
         switch self {
@@ -18,6 +18,7 @@ enum ToolIconKind {
         case .image: return "photo"
         case .load: return "arrow.down.to.line"
         case .skill: return "bolt"
+        case .folder: return "folder"
         case .generic: return "wrench.and.screwdriver"
         }
     }
@@ -122,9 +123,27 @@ enum ToolActivity {
     static func iconKind(for event: ToolEvent) -> ToolIconKind {
         if skillName(from: event) != nil { return .skill }
         let name = bareToolName(event.tool)
+        if let kind = shellKind(event) {
+            switch kind {
+            case .install: return .load
+            case .script: return .code
+            case .web: return .web
+            case .change: return .fileWrite
+            case .search: return .search
+            case .read: return .fileRead
+            case .explore: return .folder
+            case .git, .other: return .terminal
+            }
+        }
         if let kind = icons[name] { return kind }
         if name.hasPrefix("vault_") { return .note }
         return .generic
+    }
+
+    private static func shellKind(_ event: ToolEvent) -> ShellCommand.Kind? {
+        guard bareToolName(event.tool) == "bash",
+              let command = stringField(inputRecord(event.input), "command") else { return nil }
+        return ShellCommand.kind(of: command)
     }
 
     static func progressLabel(for event: ToolEvent) -> String {
@@ -135,6 +154,7 @@ enum ToolActivity {
             if let skill = skillName(from: event) { return "\(skill) 지침 확인 중" }
             return progress[tool] ?? "작업 지침 확인 중"
         }
+        if let kind = shellKind(event) { return kind.label }
         if let mapped = progress[tool] { return mapped }
         if event.mcpServer == "use-vault" || tool.hasPrefix("vault_") {
             return "vault 작업 중 (\(tool))"
@@ -176,10 +196,10 @@ enum ToolActivity {
         }
         if tool == "bash" || tool == "execute_code",
            let code = stringField(input, "command", "code") {
-            return firstLine(code)
+            return codeSummary(code)
         }
         if let path = stringField(input, "path", "file_path", "filePath", "note_path", "notePath", "filepath") {
-            return path
+            return shortPath(path)
         }
         if let skill = skillName(from: event) { return skill }
         if let subject = stringField(
@@ -331,6 +351,25 @@ enum ToolActivity {
             return String(line.prefix(max - 1)) + "…"
         }
         return line
+    }
+
+    /// The first line that says what the code does: skips `cd …`, comments and imports.
+    private static func codeSummary(_ code: String) -> String {
+        var text = code.replacingOccurrences(
+            of: #"^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(&&|;|\n)\s*"#,
+            with: "", options: .regularExpression
+        )
+        let meaningful = text.split(separator: "\n").first { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return !trimmed.isEmpty
+                && !["#", "import ", "from "].contains { trimmed.hasPrefix($0) }
+        }
+        if let meaningful { text = String(meaningful) }
+        return firstLine(shortPath(text))
+    }
+
+    private static func shortPath(_ path: String) -> String {
+        path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 
     private static func shortUrl(_ url: String, max: Int = 56) -> String {

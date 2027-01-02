@@ -36,7 +36,7 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Clipboard paste (screenshot → S3 → agent)
+    // MARK: - Clipboard paste (screenshot → attachment → agent)
 
     private var taskHeader: some View {
         HStack(spacing: 8) {
@@ -101,6 +101,7 @@ struct ChatView: View {
                     // 스크롤바는 창 오른쪽(채팅 영역 우측). 손잡이는 투명·두께 1/2.
                     .scrollIndicators(.hidden)
                     .thinTransparentScrollbar()
+                    .modifier(ChatScrollAnchor(streaming: appState.isStreaming))
                     .background(CodexTheme.canvas)
                     .onAppear {
                         scrollToBottom(proxy)
@@ -109,11 +110,12 @@ struct ChatView: View {
                     .onChange(of: appState.messages.map(\.id)) { _, _ in
                         scrollToBottom(proxy)
                     }
+                    // macOS 14 has no scroll anchor for size changes: follow by hand.
                     .onChange(of: appState.streamingText) { _, _ in
-                        scrollToBottom(proxy)
+                        if !ChatScrollAnchor.pinsNatively { scrollToBottom(proxy) }
                     }
                     .onChange(of: appState.streamingEvents.count) { _, _ in
-                        scrollToBottom(proxy)
+                        if !ChatScrollAnchor.pinsNatively { scrollToBottom(proxy) }
                     }
                 }
                 // A new scroll view per task, so no offset carries over.
@@ -145,6 +147,8 @@ struct ChatView: View {
         }
     }
 
+    @FocusState private var composerFocused: Bool
+
     private var inputBar: some View {
         // Banner↔composer gap ≈ tool↔AI mid spacing (14)
         VStack(spacing: appState.composerBanner != nil ? 14 : 0) {
@@ -170,54 +174,13 @@ struct ChatView: View {
                     .onTapGesture { appState.clearComposerBanner() }
             }
 
-            if !appState.pendingAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(appState.pendingAttachments) { item in
-                            ZStack(alignment: .topTrailing) {
-                                if let img = item.preview {
-                                    Image(nsImage: img)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 56, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                } else {
-                                    VStack(spacing: 4) {
-                                        Image(systemName: "doc.fill")
-                                            .font(.ui(18))
-                                            .foregroundStyle(CodexTheme.textSecondary)
-                                        Text(item.name)
-                                            .font(.ui(9))
-                                            .foregroundStyle(CodexTheme.textMuted)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.center)
-                                            .frame(maxWidth: 64)
-                                    }
-                                    .frame(width: 72, height: 56)
-                                    .background(CodexTheme.elevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
-                                Button {
-                                    appState.removeAttachment(item.id)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.white, .black.opacity(0.55))
-                                }
-                                .buttonStyle(.plain)
-                                .offset(x: 4, y: -4)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .chatContentColumn()
-                .padding(.bottom, 8)
-            }
-
             queuePanel
 
             // Codex-style composer: text on top, tools row (+ … send) below
             VStack(alignment: .leading, spacing: 10) {
+                if !appState.pendingAttachments.isEmpty {
+                    attachmentStrip
+                }
                 TextField(
                     appState.isStreaming
                         ? "응답 생성 중… 입력하면 대기열에 추가됩니다"
@@ -232,6 +195,7 @@ struct ChatView: View {
                     .padding(.horizontal, 4)
                     .padding(.top, 4)
                     .disabled(!inputEnabled)
+                    .focused($composerFocused)
                     .onSubmit {
                         guard inputEnabled else { return }
                         if NSEvent.modifierFlags.contains(.shift) { return }
@@ -303,14 +267,59 @@ struct ChatView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CodexTheme.composer)
+            .background(ClickToFocusBackground(color: CodexTheme.composer, focus: $composerFocused))
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(CodexTheme.border))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(CodexTheme.border).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
             .chatContentColumn()
             .padding(.top, appState.composerBanner != nil ? 0 : 16)
             .padding(.bottom, 16)
             .background(CodexTheme.canvas)
+        }
+    }
+
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(appState.pendingAttachments) { item in
+                    ZStack(alignment: .topTrailing) {
+                        if let img = item.preview {
+                            Image(nsImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 112, height: 112)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        } else {
+                            VStack(spacing: 6) {
+                                Image(systemName: "doc.fill")
+                                    .font(.ui(22))
+                                    .foregroundStyle(CodexTheme.textSecondary)
+                                Text(item.name)
+                                    .font(.ui(10))
+                                    .foregroundStyle(CodexTheme.textMuted)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 6)
+                            }
+                            .frame(width: 112, height: 112)
+                            .background(CodexTheme.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        Button {
+                            appState.removeAttachment(item.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.ui(15))
+                                .foregroundStyle(.white, .black.opacity(0.55))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(5)
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(CodexTheme.border))
+                    .help(item.name)
+                }
+            }
+            .padding(1)
         }
     }
 
@@ -423,16 +432,17 @@ struct ChatView: View {
         removePasteMonitor()
         let state = appState
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let isPaste =
-                event.modifierFlags.contains(.command)
-                && (event.charactersIgnoringModifiers == "v" || event.charactersIgnoringModifiers == "V")
-            guard isPaste else { return event }
-            guard !state.isUploading else { return event }
-            guard let image = Self.imageFromPasteboard() else { return event }
+            guard PasteContent.isPasteShortcut(event), !state.isUploading,
+                  let content = PasteContent.read(.general) else { return event }
             Task { @MainActor in
-                await state.attachPastedImage(image)
+                switch content {
+                case .image(let image):
+                    await state.attachPastedImage(image)
+                case .imageFiles(let urls):
+                    for url in urls { await state.attachImage(from: url) }
+                }
             }
-            return nil // consume Cmd+V when clipboard holds an image
+            return nil // consume Cmd+V when it attached something
         }
     }
 
@@ -441,21 +451,6 @@ struct ChatView: View {
             NSEvent.removeMonitor(pasteMonitor)
             self.pasteMonitor = nil
         }
-    }
-
-    private static func imageFromPasteboard() -> NSImage? {
-        let pb = NSPasteboard.general
-        if let png = pb.data(forType: .png), let image = NSImage(data: png) {
-            return image
-        }
-        if let tiff = pb.data(forType: .tiff), let image = NSImage(data: tiff) {
-            return image
-        }
-        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
-           let image = images.first {
-            return image
-        }
-        return nil
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
