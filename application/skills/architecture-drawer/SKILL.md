@@ -37,7 +37,7 @@ cd skills/architecture-drawer/scripts && npm install
 - 미리보기: **`{ARTIFACTS_DIR}/<name>.png`** (필수)
 - ops JSON도 ARTIFACTS_DIR에 둡니다: `{ARTIFACTS_DIR}/<name>-ops.json`
 - `/tmp`에 저장하지 마세요.
-- 완료 후 `upload_file_to_s3`로 **drawio + png** 둘 다 업로드해 URL을 제공합니다.
+- 완료 후 **drawio + png**의 로컬 경로를 알려줍니다. S3 등 외부에 업로드하지 않습니다.
 
 ## Workflow (필수 순서)
 
@@ -48,7 +48,7 @@ Task Progress:
 - [ ] 3. drawio_cli.mjs apply --ops ... --out ARTIFACTS_DIR/<name>.drawio
 - [ ] 4. (필요 시) validate / info로 점검 후 ops 수정·재적용
 - [ ] 5. export_png.py → ARTIFACTS_DIR/<name>.png
-- [ ] 6. upload_file_to_s3 (drawio + png) → 최종 답변에 이미지 인라인 표시
+- [ ] 6. 최종 답변에 drawio + png 로컬 경로 안내
 ```
 
 ### 1) Plan before placing
@@ -190,20 +190,17 @@ python skills/architecture-drawer/scripts/export_png.py \
 
 그다음:
 
-1. `upload_file_to_s3`로 `.drawio`와 `.png` 모두 업로드
-2. 최종 답변에 **마크다운 이미지**로 PNG를 먼저 표시:
+1. 업로드하지 않습니다. 파일은 `{ARTIFACTS_DIR}`에 그대로 둡니다.
+2. 최종 답변에 두 파일의 **절대 경로**를 적습니다:
 
 ```markdown
-![AWS Architecture](<png_upload_url>)
-
-📥 **다운로드**: [aws-architecture.drawio](<drawio_upload_url>)
+- 이미지: `{ARTIFACTS_DIR}/aws-architecture.png`
+- 원본: `{ARTIFACTS_DIR}/aws-architecture.drawio`
 ```
 
 규칙:
-- PNG는 `![...](url)` 이고, url은 `upload_file_to_s3`가 돌려준 **Download(presigned https)** URL이다
-- View URL(`https://…/{user}/artifacts/file.png`)과 로컬 경로 `artifacts/file.png`는 `<img>`에서 깨진다. 쓰지 말 것
-- 링크 텍스트만 있는 `[...](url)` 금지 — 이미지가 안 보임
-- PNG export 실패 시 원인과 함께 `.drawio` 다운로드 링크만 제공하고, 사용자에게 draw.io에서 열라고 안내
+- 로컬 파일은 `![...](...)` 이미지 문법으로 쓰지 않습니다.
+- PNG export 실패 시 원인과 함께 `.drawio` 경로를 알려주고, draw.io에서 열라고 안내합니다.
 
 ## Quick example — VPC + EC2 + RDS
 
@@ -234,7 +231,7 @@ python skills/architecture-drawer/scripts/export_png.py \
 ```
 
 3. `apply --ops ... --out ...`
-4. `export_png.py` → upload → `![...](png_url)`로 표시
+4. `export_png.py` → PNG와 drawio의 로컬 경로 안내
 
 ## Editing existing diagrams
 

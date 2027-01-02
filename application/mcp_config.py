@@ -29,6 +29,8 @@ RUNTIME_SERVERS = {
     "last30days": ("last30days", "last30days"),
     "youtube-advisor": ("youtube-advisor", "youtube_advisor"),
     "local-proxy": ("local-proxy", "local_proxy"),
+    # ob-note vault over IAM SigV4 (same tools and skill as the JWT use_vault runtime).
+    "use-vault": ("use-vault", "ob_note"),
 }
 # Names saved by earlier versions.
 ALIASES = {"korea_weather": "korea-weather", "weather": "korea-weather"}
@@ -63,6 +65,24 @@ def get_runtime_mcp_url(runtime_name: str) -> str | None:
     return None
 
 
+def get_gateway_mcp_url(gateway_name: str) -> str | None:
+    """AgentCore Gateway URL: config/env ``<name>_mcp_url``, else found by name."""
+    key = f"{gateway_name.replace('-', '_')}_mcp_url"
+    url = config.get(key) or os.environ.get(key.upper())
+    if url:
+        return url
+    try:
+        client = boto3.client("bedrock-agentcore-control", region_name=region)
+        for page in client.get_paginator("list_gateways").paginate():
+            for item in page.get("items", []):
+                if item.get("name") == gateway_name:
+                    gateway = client.get_gateway(gatewayIdentifier=item["gatewayId"])
+                    return gateway["gatewayUrl"].rstrip("/")
+    except Exception as e:
+        logger.error(f"Error resolving AgentCore gateway {gateway_name}: {e}")
+    return None
+
+
 def _stdio(name: str, command: str, args: list, env: dict | None = None) -> dict:
     server = {"command": command, "args": args}
     if env:
@@ -92,6 +112,19 @@ def load_config(mcp_type):
                 "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Scrapecreators-Api-Key": key
             }
         return {"mcpServers": {name: server}}
+
+    if mcp_type == "agent-gateway":
+        url = get_gateway_mcp_url("agent-gateway")
+        if not url:
+            logger.info("agent-gateway MCP skipped: AgentCore gateway not found")
+            return {}
+        return {"mcpServers": {"agent-gateway": {
+            "type": "streamable_http",
+            "url": url,
+            "auth_type": "aws_sigv4",
+            "auth_region": region,
+            "auth_service": "bedrock-agentcore",
+        }}}
 
     if mcp_type in SCRIPT_SERVERS:
         name, script = SCRIPT_SERVERS[mcp_type]

@@ -1055,34 +1055,14 @@ def _resolve_upload_path(file_ref: str) -> tuple[str, str]:
     raise FileNotFoundError(f"Upload not found: {local_path}")
 
 
-def _load_image_bytes_from_s3(file_name: str) -> bytes:
-    """Load image bytes from S3 images/ (agentic-work parity)."""
-    bucket = s3_bucket or config.get("s3_bucket") or ""
-    if not bucket:
-        raise RuntimeError("s3_bucket is not configured")
-    s3_key = f"{s3_image_prefix}/{file_name}"
-    logger.info(f"loading image from s3://{bucket}/{s3_key}")
-    s3_client = boto3.client(service_name="s3", region_name=bedrock_region)
-    image_obj = s3_client.get_object(Bucket=bucket, Key=s3_key)
-    return image_obj["Body"].read()
-
-
 def _load_image_bytes_from_ref(file_ref: str) -> tuple[str, bytes]:
-    """Load image bytes from S3 (preferred) or a local uploads/ path."""
+    """Load image bytes from a local uploads/ path."""
     file_name = _file_name_from_ref(file_ref)
     if not file_name:
         raise ValueError("파일 이름을 확인할 수 없습니다.")
     file_type = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
     if file_type not in ("png", "jpeg", "jpg", "webp", "gif"):
         raise ValueError(f"지원하지 않는 이미지 형식입니다: {file_type or '(unknown)'}")
-
-    # Prefer S3 when configured (paste → /api/files/upload → images/)
-    bucket = s3_bucket or config.get("s3_bucket") or ""
-    if bucket:
-        try:
-            return file_name, _load_image_bytes_from_s3(file_name)
-        except Exception as e:
-            logger.warning("S3 image load failed (%s); trying local path", e)
 
     file_name, local_path = _resolve_upload_path(file_ref)
     logger.info(f"loading image from {local_path}")
@@ -2011,6 +1991,14 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
     return system_prompt + "\n" + "\n".join(extras)
 
 
+def _is_app_only_tool(tool) -> bool:
+    """True for tools an MCP App viewer calls itself (``_meta.ui.visibility: ["app"]``)."""
+    metadata = getattr(tool, "metadata", None) or {}
+    tool_meta = (metadata.get("mcp") or {}).get("tool") or {}
+    ui = (tool_meta.get("_meta") or {}).get("ui")
+    return isinstance(ui, dict) and ui.get("visibility") == ["app"]
+
+
 async def create_agent(
     mcp_servers: list,
     skill_list: list,
@@ -2082,6 +2070,7 @@ async def create_agent(
                 continue
             _name, mcp_tools, skill_entries = loaded
             mcp_skill_entries.extend(skill_entries)
+            mcp_tools = [tool for tool in mcp_tools if not _is_app_only_tool(tool)]
             for tool in mcp_tools:
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
@@ -2523,23 +2512,29 @@ async def run_langgraph_agent(
 
 
 #########################################################
-# Memory (local-agent: AgentCore Memory disabled)
-# Use the memory-manager skill + MEMORY.md instead.
+# AgentCore Memory: conversations are saved here and read back by recall_memory.
 #########################################################
 
 
-def initiate_memory():
-    """No-op: AgentCore Memory is not used in local-agent."""
-    logger.info("initiate_memory skipped (local-agent uses memory-manager skill)")
-
-
 def save_to_memory(query, result):
-    """No-op: AgentCore Memory is not used in local-agent."""
-    if memory_enabled:
-        logger.info(
-            "memory_enabled=True but AgentCore Memory is disabled; "
-            "use memory-manager skill for local MEMORY.md"
+    """Save this turn to AgentCore Memory when the Memory toggle is on."""
+    if not memory_enabled:
+        return
+
+    try:
+        # Imported here: it needs config.json and creates an AWS client on load.
+        import agentcore_memory
+
+        current_user = user_id if user_id and str(user_id).strip() else "default"
+        memory_id, actor_id, session_id, _ = agentcore_memory.load_memory_variables(
+            current_user
         )
+        agentcore_memory.save_conversation_to_memory(
+            memory_id, actor_id, session_id, query, result
+        )
+        logger.info(f"Saved conversation to AgentCore Memory for actor_id={actor_id}")
+    except Exception as e:
+        logger.error(f"Failed to save conversation to AgentCore Memory: {e}")
 
 
 async def compact_session(runtime_session_id: str) -> dict:

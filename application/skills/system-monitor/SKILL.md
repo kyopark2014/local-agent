@@ -64,7 +64,7 @@ python skills/system-monitor/scripts/monitor.py
 
 **"리포트/파일로 만들어줘" / "그래프로 보여줘"**
 `--report <ARTIFACTS_DIR>/system-report` 처럼 ARTIFACTS_DIR 하위 경로를 지정해 Markdown + PNG를 만든 뒤,
-`upload_file_to_s3`로 업로드해 링크를 제공하세요.
+로컬 파일 경로를 알려주세요. 업로드하지 않습니다.
 
 ```bash
 python skills/system-monitor/scripts/monitor.py --report "$ARTIFACTS_DIR/system-report"

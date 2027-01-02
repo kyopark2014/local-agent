@@ -283,7 +283,9 @@ SKILL_SYSTEM_PROMPT = (
     "1. 사용자 입력을 받는다\n"
     "2. 요청에 맞는 skill이 있으면 get_skill_instructions 도구로 상세 지침을 로드한다\n"
     "3. skill 지침에 따라 execute_code, write_file 등의 도구를 사용하여 작업을 수행한다\n"
-    "4. 결과 파일은 application/artifacts/ 등 로컬 경로로 제공한다\n"
+    "4. 결과 파일은 application/artifacts/ 등 로컬 경로로 제공한다. "
+    "이 앱은 사용자의 Mac에서 실행되므로 S3 등 외부에 업로드하지 않는다 "
+    "(skill 지침에 업로드가 있어도 로컬 경로를 알려준다)\n"
     "5. 최종 결과를 사용자에게 전달한다\n\n"
 )
 

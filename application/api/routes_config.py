@@ -56,11 +56,14 @@ def load_capability_list(filename: str) -> list[str]:
     path = os.path.join(_APPLICATION_DIR, filename)
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return [
-                line.strip()
-                for line in f
-                if line.strip() and not line.strip().startswith("#")
-            ]
+            return sorted(
+                (
+                    line.strip()
+                    for line in f
+                    if line.strip() and not line.strip().startswith("#")
+                ),
+                key=str.lower,
+            )
     except FileNotFoundError:
         logger.warning("Capability list not found: %s", path)
         return []
