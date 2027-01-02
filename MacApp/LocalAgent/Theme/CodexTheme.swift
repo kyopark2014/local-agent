@@ -27,32 +27,39 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// Browser `agent.css` tokens for light/dark surfaces.
+/// Codex-like neutral tokens for light/dark surfaces.
 enum CodexTheme {
     static var appearance: AppAppearance = .stored
+    /// Text size factor (⌘+/⌘−). Fonts are re-laid out at this size, so glyphs stay sharp.
+    static var textScale: CGFloat = 1
 
-    static var canvas: Color { appearance == .light ? hex(0xffffff) : hex(0x0d0d0d) }
-    static var sidebar: Color { appearance == .light ? hex(0xf7f7f9) : hex(0x171717) }
-    static var elevated: Color { appearance == .light ? hex(0xececf1) : hex(0x212121) }
-    static var elevated2: Color { appearance == .light ? hex(0xe8e8ed) : hex(0x2a2a2a) }
-    static var border: Color { appearance == .light ? hex(0xe2e2e8) : hex(0x333333) }
-    static var textPrimary: Color { appearance == .light ? hex(0x0d0d0d) : hex(0xececec) }
-    static var textSecondary: Color { appearance == .light ? hex(0x5f5f5f) : hex(0x9b9b9b) }
-    static var textMuted: Color { appearance == .light ? hex(0x8e8e8e) : hex(0x6b6b6b) }
-    static var accent: Color { appearance == .light ? hex(0x0d8c6d) : hex(0x10a37f) }
-    static var userTint: Color { appearance == .light ? hex(0xececf1) : hex(0x2f2f2f) }
-    static var codeBg: Color { appearance == .light ? hex(0xf7f7f9) : hex(0x0d0d0d) }
+    private static var isLight: Bool { appearance == .light }
+
+    static var canvas: Color { hex(isLight ? 0xffffff : 0x181818) }
+    static var sidebar: Color { hex(isLight ? 0xf9f9f9 : 0x121212) }
+    static var elevated: Color { hex(isLight ? 0xf4f4f4 : 0x242424) }
+    static var elevated2: Color { hex(isLight ? 0xececec : 0x2f2f2f) }
+    static var composer: Color { hex(isLight ? 0xffffff : 0x242424) }
+    static var border: Color { hex(isLight ? 0xe6e6e6 : 0x333333) }
+    static var textPrimary: Color { hex(isLight ? 0x0d0d0d : 0xececec) }
+    static var textSecondary: Color { hex(isLight ? 0x5d5d5d : 0xafafaf) }
+    static var textMuted: Color { hex(isLight ? 0x8f8f8f : 0x7d7d7d) }
+    /// Controls stay monochrome; color is reserved for links and status.
+    static var accent: Color { textPrimary }
+    static var success: Color { hex(isLight ? 0x0d8c6d : 0x10a37f) }
+    static var codeBg: Color { hex(isLight ? 0xf9f9f9 : 0x101010) }
     static var selection: Color {
-        appearance == .light ? Color.black.opacity(0.06) : Color.white.opacity(0.08)
+        isLight ? Color.black.opacity(0.055) : Color.white.opacity(0.08)
     }
 
-    static var nsTextPrimary: NSColor { ns(appearance == .light ? 0x0d0d0d : 0xececec) }
-    static var nsTextSecondary: NSColor { ns(appearance == .light ? 0x5f5f5f : 0x9b9b9b) }
-    static var nsAccent: NSColor { ns(appearance == .light ? 0x0d8c6d : 0x10a37f) }
-    static var nsCodeBg: NSColor { ns(appearance == .light ? 0xe8e8ed : 0x2a2a2a) }
+    static var nsTextPrimary: NSColor { ns(isLight ? 0x0d0d0d : 0xececec) }
+    static var nsTextSecondary: NSColor { ns(isLight ? 0x5d5d5d : 0xafafaf) }
+    static var nsLink: NSColor { ns(isLight ? 0x0969da : 0x6cb6ff) }
+    static var nsCodeBg: NSColor { ns(isLight ? 0xf0f0f0 : 0x2a2a2a) }
 
-    static let contentMaxWidth: CGFloat = 760
-    static let chatHorizontalPadding: CGFloat = 32
+    static var bodySize: CGFloat { 14 * textScale }
+    static var contentMaxWidth: CGFloat { 736 * max(textScale, 1) }
+    static let chatHorizontalPadding: CGFloat = 24
 
     private static func hex(_ value: Int) -> Color {
         Color(
@@ -64,7 +71,7 @@ enum CodexTheme {
 
     private static func ns(_ value: Int) -> NSColor {
         NSColor(
-            calibratedRed: CGFloat((value >> 16) & 0xff) / 255,
+            srgbRed: CGFloat((value >> 16) & 0xff) / 255,
             green: CGFloat((value >> 8) & 0xff) / 255,
             blue: CGFloat(value & 0xff) / 255,
             alpha: 1
@@ -79,5 +86,12 @@ extension View {
             .frame(maxWidth: CodexTheme.contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, CodexTheme.chatHorizontalPadding)
+    }
+}
+
+extension Font {
+    /// System font that follows the text size setting.
+    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: size * CodexTheme.textScale, weight: weight, design: design)
     }
 }

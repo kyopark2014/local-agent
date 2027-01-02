@@ -6,30 +6,27 @@ struct LocalAgentApp: App {
 
     var body: some Scene {
         WindowGroup("Seyeon") {
-            GeometryReader { proxy in
-                let scale = appState.uiScale
-                RootView()
-                    .environmentObject(appState)
-                    .preferredColorScheme(appState.appearance.colorScheme)
-                    .id(appState.appearance)
-                    .frame(
-                        width: proxy.size.width / scale,
-                        height: proxy.size.height / scale
-                    )
-                    .modifier(ConditionalScaleEffect(scale: scale))
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            }
-            .frame(minWidth: 960, minHeight: 640)
+            RootView()
+                .environmentObject(appState)
+                .preferredColorScheme(appState.appearance.colorScheme)
+                // Rebuild on theme or text size changes; server lifecycle lives outside.
+                .id("\(appState.appearance.rawValue)-\(appState.textScale)")
+                .frame(minWidth: 820, minHeight: 600)
+                .task { await appState.bootstrap() }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Task") {
-                    Task { await appState.createTask() }
+                    appState.newTask()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
             }
             CommandGroup(after: .sidebar) {
+                Button("Toggle Sidebar") {
+                    appState.sidebarVisible.toggle()
+                }
+                .keyboardShortcut("b", modifiers: [.command])
                 Button("Zoom In") {
                     appState.zoomIn()
                 }
@@ -53,20 +50,7 @@ struct LocalAgentApp: App {
             AppSettingsView()
                 .environmentObject(appState)
                 .preferredColorScheme(appState.appearance.colorScheme)
-                .frame(width: 420, height: 360)
-        }
-    }
-}
-
-/// `scaleEffect` breaks native text selection; skip it at 100% zoom.
-private struct ConditionalScaleEffect: ViewModifier {
-    let scale: Double
-
-    func body(content: Content) -> some View {
-        if abs(scale - 1) < 0.001 {
-            content
-        } else {
-            content.scaleEffect(scale, anchor: .topLeading)
+                .frame(width: 460, height: 460)
         }
     }
 }

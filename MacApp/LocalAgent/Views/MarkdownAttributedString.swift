@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Markdown → NSAttributedString. Foundation parser keeps native selection/copy working.
+/// Markdown prose → NSAttributedString. Foundation parser keeps native selection/copy working.
 enum MarkdownAttributedString {
     static func make(_ markdown: String) -> NSAttributedString {
         let source = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -11,40 +11,44 @@ enum MarkdownAttributedString {
         options.interpretedSyntax = .full
         options.failurePolicy = .returnPartiallyParsedIfPossible
 
-        guard let parsed = try? AttributedString(markdown: source, options: options) else {
-            return plain(source)
+        guard let parsed = try? AttributedString(markdown: escapeSingleTildes(source), options: options) else {
+            return NSAttributedString(string: source, attributes: attributes(for: Block(intent: nil)))
         }
 
         let output = NSMutableAttributedString()
-        var currentBlock: BlockSignature?
-        var tableColumn = 0
+        var current: Block?
+        var markedItems = Set<Int>()
 
         for run in parsed.runs {
             let text = String(parsed.characters[run.range])
             guard !text.isEmpty else { continue }
 
-            let signature = BlockSignature(intent: run.presentationIntent)
-            if signature != currentBlock {
-                if currentBlock != nil {
-                    output.append(plain("\n"))
-                    if signature.needsParagraphGap(after: currentBlock) {
-                        output.append(plain("\n"))
-                    }
+            let block = Block(intent: run.presentationIntent)
+            if block.identity != current?.identity {
+                if current != nil {
+                    // The newline belongs to the paragraph it ends.
+                    output.append(NSAttributedString(string: "\n", attributes: attributes(for: current!)))
                 }
-                if let prefix = signature.leadingPrefix(previous: currentBlock) {
-                    output.append(styled(prefix, run: run, signature: signature))
+                current = block
+                if let item = block.listItem {
+                    let first = markedItems.insert(item).inserted
+                    let marker = first ? (block.ordered ? "\(block.ordinal)." : "•") : ""
+                    output.append(NSAttributedString(string: marker + "\t", attributes: attributes(for: block)))
                 }
-                currentBlock = signature
-                tableColumn = 0
-            } else if signature.isTableCell, signature.tableColumn != tableColumn {
-                output.append(styled("    ", run: run, signature: signature))
             }
-            tableColumn = signature.tableColumn ?? tableColumn
-
-            output.append(styled(text, run: run, signature: signature))
+            output.append(styled(text, run: run, block: block))
         }
 
-        return output.length > 0 ? output : plain(source)
+        return output
+    }
+
+    /// `6F~12F` ranges must not turn into strikethrough (the web UI disables single tildes too).
+    static func escapeSingleTildes(_ markdown: String) -> String {
+        markdown.components(separatedBy: "`").enumerated().map { index, part in
+            index.isMultiple(of: 2)
+                ? part.replacingOccurrences(of: "(?<![~\\\\])~(?!~)", with: "\\\\~", options: .regularExpression)
+                : part
+        }.joined(separator: "`")
     }
 
     static func copyToPasteboard(_ text: String) {
@@ -55,154 +59,110 @@ enum MarkdownAttributedString {
         pasteboard.setString(trimmed, forType: .string)
     }
 
-    private static func plain(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: baseAttributes(size: 13, weight: .regular))
+    private static func attributes(for block: Block) -> [NSAttributedString.Key: Any] {
+        let scale = CodexTheme.textScale
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 5 * scale
+        paragraph.paragraphSpacing = (block.listItem == nil ? 12 : 5) * scale
+        if block.headerLevel != nil {
+            paragraph.paragraphSpacingBefore = 10 * scale
+            paragraph.paragraphSpacing = 8 * scale
+        }
+
+        let quoteIndent: CGFloat = block.quote ? 14 * scale : 0
+        if block.listItem != nil {
+            let markerStart = quoteIndent + CGFloat(block.depth - 1) * 20 * scale
+            let textStart = markerStart + 22 * scale
+            paragraph.firstLineHeadIndent = markerStart
+            paragraph.headIndent = textStart
+            paragraph.tabStops = [NSTextTab(textAlignment: .left, location: textStart)]
+        } else {
+            paragraph.firstLineHeadIndent = quoteIndent
+            paragraph.headIndent = quoteIndent
+        }
+
+        let size: CGFloat
+        switch block.headerLevel {
+        case 1: size = 20 * scale
+        case 2: size = 17 * scale
+        case 3: size = 15 * scale
+        default: size = CodexTheme.bodySize
+        }
+
+        return [
+            .font: NSFont.systemFont(ofSize: size, weight: block.headerLevel == nil ? .regular : .semibold),
+            .foregroundColor: block.quote ? CodexTheme.nsTextSecondary : CodexTheme.nsTextPrimary,
+            .paragraphStyle: paragraph,
+        ]
     }
 
     private static func styled(
         _ text: String,
         run: AttributedString.Runs.Run,
-        signature: BlockSignature
+        block: Block
     ) -> NSAttributedString {
-        var attributes = baseAttributes(
-            size: signature.fontSize,
-            weight: signature.fontWeight
-        )
-
-        if signature.isCodeBlock || run.inlinePresentationIntent?.contains(.code) == true {
-            attributes[.font] = NSFont.monospacedSystemFont(
-                ofSize: signature.isCodeBlock ? 12.5 : 12,
-                weight: .regular
-            )
-            attributes[.backgroundColor] = CodexTheme.nsCodeBg
-        }
+        var result = attributes(for: block)
+        var font = result[.font] as! NSFont
 
         if let inline = run.inlinePresentationIntent {
+            if inline.contains(.code) {
+                font = NSFont.monospacedSystemFont(ofSize: font.pointSize * 0.9, weight: .regular)
+                result[.backgroundColor] = CodexTheme.nsCodeBg
+            }
             if inline.contains(.stronglyEmphasized) {
-                attributes[.font] = NSFont.systemFont(ofSize: signature.fontSize, weight: .semibold)
+                font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
             }
             if inline.contains(.emphasized) {
-                let font = (attributes[.font] as? NSFont) ?? NSFont.systemFont(ofSize: signature.fontSize)
-                attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+                font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
             }
             if inline.contains(.strikethrough) {
-                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
         }
+        result[.font] = font
 
         if let link = run.link {
-            attributes[.link] = link
-            attributes[.foregroundColor] = CodexTheme.nsAccent
-            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            result[.link] = link
+            result[.foregroundColor] = CodexTheme.nsLink
         }
 
-        if signature.isBlockQuote {
-            attributes[.foregroundColor] = CodexTheme.nsTextSecondary
-        }
-
-        return NSAttributedString(string: text, attributes: attributes)
-    }
-
-    private static func baseAttributes(size: CGFloat, weight: NSFont.Weight) -> [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        paragraph.paragraphSpacing = 2
-        return [
-            .font: NSFont.systemFont(ofSize: size, weight: weight),
-            .foregroundColor: CodexTheme.nsTextPrimary,
-            .paragraphStyle: paragraph,
-        ]
+        return NSAttributedString(string: text, attributes: result)
     }
 }
 
-private struct BlockSignature: Equatable {
+private struct Block {
+    /// Innermost block; a change means a new paragraph.
+    var identity = 0
     var headerLevel: Int?
-    var listOrdinal: Int?
-    var orderedList = false
-    var codeBlock = false
-    var blockQuote = false
-    var tableColumn: Int?
-    var tableHeader = false
-    var identity: Int = 0
-
-    var isCodeBlock: Bool { codeBlock }
-    var isBlockQuote: Bool { blockQuote }
-    var isTableCell: Bool { tableColumn != nil }
-
-    var fontSize: CGFloat {
-        switch headerLevel {
-        case 1: return 18
-        case 2: return 15
-        case 3: return 13
-        default: return codeBlock ? 12.5 : 13
-        }
-    }
-
-    var fontWeight: NSFont.Weight {
-        if tableHeader { return .semibold }
-        return headerLevel == nil ? .regular : .semibold
-    }
-
-    static func == (lhs: BlockSignature, rhs: BlockSignature) -> Bool {
-        lhs.identity == rhs.identity
-            && lhs.headerLevel == rhs.headerLevel
-            && lhs.listOrdinal == rhs.listOrdinal
-            && lhs.orderedList == rhs.orderedList
-            && lhs.codeBlock == rhs.codeBlock
-            && lhs.blockQuote == rhs.blockQuote
-            && lhs.isTableCell == rhs.isTableCell
-            && lhs.tableHeader == rhs.tableHeader
-    }
+    var listItem: Int?
+    var ordinal = 0
+    var ordered = false
+    var depth = 0
+    var quote = false
 
     init(intent: PresentationIntent?) {
         guard let intent else { return }
+        identity = intent.components.first?.identity ?? 0
+        // Components run from innermost to outermost.
         for component in intent.components {
-            identity = identity == 0 ? component.identity : identity
             switch component.kind {
             case .header(level: let level):
                 headerLevel = level
-                identity = component.identity
-            case .paragraph:
-                identity = component.identity
-            case .codeBlock(_):
-                codeBlock = true
-                identity = component.identity
             case .blockQuote:
-                blockQuote = true
-            case .unorderedList:
-                orderedList = false
+                quote = true
+            case .listItem(ordinal: let value):
+                if listItem == nil {
+                    listItem = component.identity
+                    ordinal = value
+                }
             case .orderedList:
-                orderedList = true
-            case .listItem(ordinal: let ordinal):
-                listOrdinal = ordinal
-                identity = component.identity
-            case .tableCell(columnIndex: let column):
-                tableColumn = column
-            case .tableHeaderRow:
-                tableHeader = true
-                identity = component.identity
-            case .tableRow:
-                identity = component.identity
+                if depth == 0 { ordered = true }
+                depth += 1
+            case .unorderedList:
+                depth += 1
             default:
                 break
             }
         }
-    }
-
-    func leadingPrefix(previous: BlockSignature?) -> String? {
-        if let ordinal = listOrdinal {
-            return orderedList ? "\(ordinal). " : "• "
-        }
-        if blockQuote, previous?.blockQuote != true {
-            return ""
-        }
-        return nil
-    }
-
-    func needsParagraphGap(after previous: BlockSignature?) -> Bool {
-        guard let previous else { return false }
-        if listOrdinal != nil, previous.listOrdinal != nil { return false }
-        if tableColumn != nil, previous.tableColumn != nil { return false }
-        return true
     }
 }

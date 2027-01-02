@@ -81,6 +81,18 @@ final class APIClient {
         return res.tasks
     }
 
+    func searchTasks(_ query: String) async throws -> [AgentTask] {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        let res: TasksResponse = try await get("/api/tasks/search?q=\(encoded)")
+        return res.tasks
+    }
+
+    func compactTask(_ id: String) async throws -> CompactResult {
+        try await post("/api/tasks/\(id)/compact", body: [:])
+    }
+
     func createTask(
         title: String = "New task",
         modelName: String? = nil,

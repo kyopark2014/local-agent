@@ -2,302 +2,184 @@ import SwiftUI
 
 struct SidebarView: View {
     @EnvironmentObject private var appState: AppState
-    @Binding var configPanel: SidebarConfigPanel?
+    @State private var searchOpen = false
+    @State private var query = ""
+    @State private var results: [AgentTask] = []
+    @FocusState private var searchFocused: Bool
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Text(displayUserId)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(CodexTheme.textPrimary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                appState.logOff()
-            } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(CodexTheme.textMuted)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help("나가기")
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-    }
-
-    private var displayUserId: String {
-        let id = appState.userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return id.isEmpty ? "User" : id
-    }
-
-    private var newTaskButton: some View {
-        Button {
-            Task { await appState.createTask() }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(CodexTheme.textSecondary)
-                    .frame(width: 16, alignment: .center)
-                Text("New task")
-                    .font(.system(size: 13))
-                    .foregroundStyle(CodexTheme.textPrimary)
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .padding(.bottom, 4)
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                newTaskButton
-                taskList
-                    .frame(minHeight: 72)
-                    .frame(maxHeight: .infinity)
-            }
-            // 패널이 열린 동안 위쪽(태스크 목록 등)을 누르면 Done과 같이 닫힘·적용
-            .overlay {
-                if configPanel != nil {
-                    Color.clear
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Seyeon")
+                    .font(.ui(15, .semibold))
+                Spacer()
+                Button {
+                    appState.sidebarVisible = false
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.ui(13))
+                        .foregroundStyle(CodexTheme.textSecondary)
+                        .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
-                        .onTapGesture { configPanel = nil }
                 }
+                .buttonStyle(.plain)
+                .help("사이드바 숨기기 (⌘B)")
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
+            actionRow(icon: "square.and.pencil", title: "New task") {
+                appState.newTask()
+            }
+            actionRow(icon: "magnifyingglass", title: "Search") {
+                searchOpen.toggle()
+                query = ""
+                searchFocused = searchOpen
             }
 
-            // 선택 패널은 위쪽 여유 공간에만 펼치고, 아래 Skill/MCP/Model 은 하단 고정
-            if let configPanel {
-                configPanelView(configPanel)
+            if searchOpen {
+                TextField("task 검색", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.ui(13))
+                    .focused($searchFocused)
+                    .onExitCommand {
+                        searchOpen = false
+                        query = ""
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(CodexTheme.canvas)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(CodexTheme.border))
                     .padding(.horizontal, 8)
-                    .padding(.top, 8)
-                    .frame(maxHeight: 280)
-            } else {
-                Spacer(minLength: 0)
+                    .padding(.vertical, 4)
             }
 
-            sectionLabel("CONFIGURATION")
-            configRows
-            sectionLabel("SETTINGS")
-            settingsRows
+            taskList
+
+            userRow
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 8)
         .background(CodexTheme.sidebar)
         .foregroundStyle(CodexTheme.textPrimary)
+        .task(id: trimmedQuery) {
+            results = []
+            guard !trimmedQuery.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            let found = await appState.searchTasks(trimmedQuery)
+            if !Task.isCancelled { results = found }
+        }
     }
 
-    @ViewBuilder
-    private func configPanelView(_ panel: SidebarConfigPanel) -> some View {
-        switch panel {
-        case .skills:
-            SidebarMultiSelectPanel(
-                title: "Skills",
-                options: appState.config?.skills ?? [],
-                selected: appState.activeTask?.skills ?? [],
-                onChange: { next in
-                    Task { await appState.patchActiveTask(["skills": next]) }
-                },
-                onClose: { configPanel = nil }
-            )
-        case .mcp:
-            SidebarMultiSelectPanel(
-                title: "MCP Servers",
-                options: appState.config?.mcpServers ?? [],
-                selected: appState.activeTask?.mcpServers ?? [],
-                onChange: { next in
-                    Task { await appState.patchActiveTask(["mcp_servers": next]) }
-                },
-                onClose: { configPanel = nil }
-            )
-        case .model:
-            SidebarModelPanel(
-                models: appState.config?.models ?? [],
-                selected: appState.activeTask?.modelName ?? "",
-                onChange: { name in
-                    Task { await appState.patchActiveTask(["model_name": name]) }
-                },
-                onClose: { configPanel = nil }
-            )
-        case .appearance:
-            SidebarAppearancePanel(
-                selected: appState.appearance,
-                onChange: { appState.appearance = $0 },
-                onClose: { configPanel = nil }
-            )
+    private func actionRow(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.ui(13))
+                    .frame(width: 18)
+                Text(title)
+                    .font(.ui(13))
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
     }
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
+            .font(.ui(12))
             .foregroundStyle(CodexTheme.textMuted)
-            .tracking(0.6)
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
-    }
-
-    private var pinnedTasks: [AgentTask] {
-        appState.tasks.filter(\.pinned)
-    }
-
-    private var unpinnedTasks: [AgentTask] {
-        appState.tasks.filter { !$0.pinned }
+            .padding(.horizontal, 10)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
     }
 
     private var taskList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if !pinnedTasks.isEmpty {
-                    sectionLabel("PINNED")
-                    taskRows(pinnedTasks)
-                        .padding(.horizontal, 8)
-                }
-
-                sectionLabel("TASKS")
-                if unpinnedTasks.isEmpty && pinnedTasks.isEmpty {
-                    Text("No tasks yet")
-                        .font(.system(size: 12))
-                        .foregroundStyle(CodexTheme.textMuted)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
+            LazyVStack(alignment: .leading, spacing: 1) {
+                if !trimmedQuery.isEmpty {
+                    sectionLabel(results.isEmpty ? "검색 결과 없음" : "검색 결과")
+                    ForEach(results) { task in
+                        searchRow(task)
+                    }
                 } else {
-                    taskRows(unpinnedTasks)
-                        .padding(.horizontal, 8)
+                    let pinned = appState.tasks.filter(\.pinned)
+                    let others = appState.tasks.filter { !$0.pinned }
+                    if !pinned.isEmpty {
+                        sectionLabel("Pinned")
+                        ForEach(pinned) { task in
+                            TaskRow(task: task, selected: task.id == appState.activeTaskId)
+                        }
+                    }
+                    sectionLabel("Tasks")
+                    ForEach(others) { task in
+                        TaskRow(task: task, selected: task.id == appState.activeTaskId)
+                    }
                 }
             }
+            .padding(.horizontal, 8)
         }
         .scrollIndicators(.hidden)
+        .frame(maxHeight: .infinity)
     }
 
-    private func taskRows(_ tasks: [AgentTask]) -> some View {
-        LazyVStack(spacing: 2) {
-            ForEach(tasks) { task in
-                TaskRow(task: task, selected: task.id == appState.activeTaskId)
-            }
-        }
-    }
-
-    private var configRows: some View {
-        VStack(spacing: 2) {
-            configButton(
-                icon: "diamond.fill",
-                title: "Skill",
-                value: "\(appState.activeTask?.skills.count ?? 0)",
-                active: configPanel == .skills
-            ) { togglePanel(.skills) }
-            configButton(
-                icon: "cloud.fill",
-                title: "MCP",
-                value: "\(appState.activeTask?.mcpServers.count ?? 0)",
-                active: configPanel == .mcp
-            ) { togglePanel(.mcp) }
-            configButton(
-                icon: "square.grid.2x2.fill",
-                title: "Model",
-                value: shortModel(appState.activeTask?.modelName ?? "—"),
-                active: configPanel == .model
-            ) { togglePanel(.model) }
-        }
-        .padding(.horizontal, 8)
-        .disabled(appState.activeTask == nil)
-    }
-
-    private func togglePanel(_ panel: SidebarConfigPanel) {
-        configPanel = configPanel == panel ? nil : panel
-    }
-
-    private var settingsRows: some View {
-        VStack(spacing: 2) {
-            configButton(
-                icon: "circle.lefthalf.filled",
-                title: "Appearance",
-                value: appState.appearance.label,
-                active: configPanel == .appearance
-            ) { togglePanel(.appearance) }
-            toggleRow(
-                icon: "shield",
-                title: "Guardrail",
-                isOn: Binding(
-                    get: { appState.activeTask?.guardrailEnabled ?? false },
-                    set: { v in Task { await appState.patchActiveTask(["guardrail_enabled": v]) } }
-                )
-            )
-            .disabled(appState.activeTask == nil)
-            toggleRow(
-                icon: "doc.text",
-                title: "Memory",
-                isOn: Binding(
-                    get: { appState.activeTask?.memoryEnabled ?? false },
-                    set: { v in Task { await appState.patchActiveTask(["memory_enabled": v]) } }
-                )
-            )
-            .disabled(appState.activeTask == nil)
-        }
-        .padding(.horizontal, 8)
-    }
-
-    private func configButton(
-        icon: String,
-        title: String,
-        value: String,
-        active: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle(CodexTheme.textSecondary)
-                    .frame(width: 16)
-                Text(title)
-                    .font(.system(size: 13))
-                Spacer()
-                Text(value)
-                    .font(.system(size: 12))
-                    .foregroundStyle(CodexTheme.textMuted)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(active ? CodexTheme.selection : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+    private func searchRow(_ task: AgentTask) -> some View {
+        Button {
+            Task { await appState.openTask(task) }
+        } label: {
+            Text(task.title.isEmpty ? "New task" : task.title)
+                .font(.ui(13))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(task.id == appState.activeTaskId ? CodexTheme.selection : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
+    private var userRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 12))
-                .foregroundStyle(CodexTheme.textSecondary)
-                .frame(width: 16)
-            Text(title)
-                .font(.system(size: 13))
+            Image(systemName: "person.crop.circle")
+                .font(.ui(14))
+            Text(appState.userId.isEmpty ? "User" : appState.userId)
+                .font(.ui(13))
+                .lineLimit(1)
             Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.checkbox)
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .font(.ui(13))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("설정 (⌘,)")
+            Button {
+                appState.logOff()
+            } label: {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.ui(13))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("나가기")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-    }
-
-    private func shortModel(_ name: String) -> String {
-        name.replacingOccurrences(of: "Claude ", with: "")
-            .replacingOccurrences(of: "OpenAI ", with: "")
+        .foregroundStyle(CodexTheme.textSecondary)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
     }
 }
 
@@ -318,7 +200,7 @@ struct TaskRow: View {
             if isRenaming {
                 TextField("Task title", text: $renameDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.ui(13))
                     .foregroundStyle(CodexTheme.textPrimary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -326,14 +208,14 @@ struct TaskRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
-                            .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            .stroke(CodexTheme.border, lineWidth: 1)
                     )
                     .focused($renameFocused)
                     .onSubmit { commitRename() }
                     .onExitCommand { cancelRename() }
             } else {
                 Text(task.title.isEmpty ? "New task" : task.title)
-                    .font(.system(size: 13))
+                    .font(.ui(13))
                     .foregroundStyle(CodexTheme.textPrimary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -348,7 +230,7 @@ struct TaskRow: View {
                     Task { await appState.deleteTask(task.id) }
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 11))
+                        .font(.ui(11))
                         .foregroundStyle(CodexTheme.textMuted)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
@@ -369,7 +251,7 @@ struct TaskRow: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ui(12, .semibold))
                         .foregroundStyle(CodexTheme.textMuted)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())

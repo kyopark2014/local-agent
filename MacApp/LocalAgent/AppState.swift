@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,8 +20,21 @@ final class AppState: ObservableObject {
     /// Shown above the chat composer (agent-skills chat-upload-error / status)
     @Published var composerBanner: String?
     @Published var composerBannerIsError: Bool = false
-    /// UI zoom factor (⌘+/⌘−). Persisted.
-    @Published var uiScale: Double = UserDefaults.standard.object(forKey: "uiScale") as? Double ?? 1.0
+    /// Text size factor (⌘+/⌘−). Persisted.
+    @Published var textScale: Double = UserDefaults.standard.object(forKey: "textScale") as? Double ?? 1.0 {
+        didSet {
+            UserDefaults.standard.set(textScale, forKey: "textScale")
+            CodexTheme.textScale = textScale
+        }
+    }
+    @Published var sidebarVisible: Bool = UserDefaults.standard.object(forKey: "sidebarVisible") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(sidebarVisible, forKey: "sidebarVisible") }
+    }
+    @Published var sidebarWidth: Double = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 260 {
+        didSet { UserDefaults.standard.set(sidebarWidth, forKey: "sidebarWidth") }
+    }
+    /// Unsent composer text. Not published; it only has to survive a view rebuild.
+    var draft = ""
     /// Light/Dark appearance. Default Light, matching the browser setting.
     @Published var appearance: AppAppearance = .stored {
         didSet {
@@ -31,6 +45,13 @@ final class AppState: ObservableObject {
 
     init() {
         CodexTheme.appearance = appearance
+        CodexTheme.textScale = textScale
+        // Observed here so the server also stops when quitting with no window open.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shutdown() }
+        }
     }
 
     struct TaskStreamState {
@@ -74,11 +95,11 @@ final class AppState: ObservableObject {
         streamsByTaskId.removeValue(forKey: taskId)
     }
     func zoomIn() {
-        setScale(uiScale + scaleStep)
+        setScale(textScale + scaleStep)
     }
 
     func zoomOut() {
-        setScale(uiScale - scaleStep)
+        setScale(textScale - scaleStep)
     }
 
     func resetZoom() {
@@ -87,12 +108,15 @@ final class AppState: ObservableObject {
 
     private func setScale(_ value: Double) {
         let clamped = min(maxScale, max(minScale, (value * 10).rounded() / 10))
-        uiScale = clamped
-        UserDefaults.standard.set(clamped, forKey: "uiScale")
+        textScale = clamped
     }
 
+    /// "New task" screen: settings only. The task is saved when the first message is sent.
+    @Published private(set) var draftTask: AgentTask?
+    @Published private(set) var isCreatingTask = false
+
     var activeTask: AgentTask? {
-        tasks.first { $0.id == activeTaskId }
+        tasks.first { $0.id == activeTaskId } ?? (activeTaskId == nil ? draftTask : nil)
     }
 
     struct AttachedImage: Identifiable, Hashable {
@@ -125,8 +149,9 @@ final class AppState: ObservableObject {
             _ = try await api.setSession(userId: userId)
             config = try await api.getConfig()
             await refreshTasks()
-            if activeTaskId == nil {
+            if activeTaskId == nil && draftTask == nil {
                 activeTaskId = tasks.first?.id
+                if activeTaskId == nil { newTask() }
             }
             if let id = activeTaskId {
                 await loadMessages(for: id)
@@ -153,6 +178,7 @@ final class AppState: ObservableObject {
         config = nil
         tasks = []
         activeTaskId = nil
+        draftTask = nil
         messages = []
         streamsByTaskId = [:]
         pendingAttachments = []
@@ -173,35 +199,67 @@ final class AppState: ObservableObject {
 
     func selectTask(_ id: String) async {
         activeTaskId = id
+        draftTask = nil
         // 다른 task 스트림은 유지 — UI는 activeTaskId 기준 스트림만 표시
         await loadMessages(for: id)
     }
 
     func loadMessages(for taskId: String) async {
         do {
-            messages = try await api.getMessages(taskId)
+            let rows = try await api.getMessages(taskId)
+            // A slow load must not overwrite the screen the user moved to.
+            if activeTaskId == taskId { messages = rows }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    func createTask() async {
+    func newTask() {
         guard let config else { return }
         // agent-skills: New task는 현재 task의 Skill/MCP/Model을 상속
         let source = activeTask
+        draftTask = AgentTask(
+            id: "",
+            userId: userId,
+            title: "New task",
+            runtimeSessionId: "",
+            modelName: source?.modelName ?? config.defaultModel,
+            skills: source?.skills ?? config.defaultSkills,
+            mcpServers: source?.mcpServers ?? config.defaultMcpServers,
+            guardrailEnabled: source?.guardrailEnabled ?? false,
+            memoryEnabled: source?.memoryEnabled ?? false,
+            pinned: false,
+            createdAt: "",
+            updatedAt: ""
+        )
+        activeTaskId = nil
+        messages = []
+    }
+
+    /// Saves the draft as a real task. Returns nil on failure.
+    private func createTaskFromDraft() async -> String? {
+        guard let draft = draftTask, !isCreatingTask else { return nil }
+        isCreatingTask = true
+        defer { isCreatingTask = false }
         do {
             let task = try await api.createTask(
                 title: "New task",
-                modelName: source?.modelName ?? config.defaultModel,
-                skills: source?.skills ?? config.defaultSkills,
-                mcpServers: source?.mcpServers ?? config.defaultMcpServers,
-                guardrailEnabled: source?.guardrailEnabled ?? false,
-                memoryEnabled: source?.memoryEnabled ?? false
+                modelName: draft.modelName,
+                skills: draft.skills,
+                mcpServers: draft.mcpServers,
+                guardrailEnabled: draft.guardrailEnabled,
+                memoryEnabled: draft.memoryEnabled
             )
-            tasks.insert(task, at: 0)
-            await selectTask(task.id)
+            tasks.insert(task, at: tasks.firstIndex { !$0.pinned } ?? tasks.endIndex)
+            // Stay put if the user opened another task while this one was being created.
+            if activeTaskId == nil {
+                activeTaskId = task.id
+                draftTask = nil
+            }
+            return task.id
         } catch {
             errorMessage = error.localizedDescription
+            return nil
         }
     }
 
@@ -215,7 +273,7 @@ final class AppState: ObservableObject {
                 if let next = activeTaskId {
                     await loadMessages(for: next)
                 } else {
-                    messages = []
+                    newTask()
                 }
             }
         } catch {
@@ -250,6 +308,16 @@ final class AppState: ObservableObject {
     }
 
     func patchActiveTask(_ fields: [String: Any]) async {
+        if activeTaskId == nil, var draft = draftTask {
+            draft.modelName = fields["model_name"] as? String ?? draft.modelName
+            draft.skills = fields["skills"] as? [String] ?? draft.skills
+            draft.mcpServers = fields["mcp_servers"] as? [String] ?? draft.mcpServers
+            draft.guardrailEnabled = fields["guardrail_enabled"] as? Bool ?? draft.guardrailEnabled
+            draft.memoryEnabled = fields["memory_enabled"] as? Bool ?? draft.memoryEnabled
+            draftTask = draft
+            await rememberConfigDefaults(from: fields)
+            return
+        }
         guard let id = activeTaskId else { return }
         do {
             let updated = try await api.patchTask(id, fields: fields)
@@ -295,11 +363,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    func sendMessage(text: String) async {
-        guard let taskId = activeTaskId, !isStreaming(taskId) else { return }
+    /// Returns false when nothing was sent, so the composer can keep the text.
+    @discardableResult
+    func sendMessage(text: String) async -> Bool {
         let files = pendingAttachments.map(\.url)
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty || !files.isEmpty else { return }
+        guard !prompt.isEmpty || !files.isEmpty else { return false }
+        var target = activeTaskId
+        if target == nil { target = await createTaskFromDraft() }
+        guard let taskId = target, !isStreaming(taskId) else { return false }
 
         let display = prompt.isEmpty ? "첨부한 파일을 분석해주세요." : prompt
         let optimistic = ChatMessage(
@@ -311,7 +383,10 @@ final class AppState: ObservableObject {
             toolEvents: [],
             createdAt: ISO8601DateFormatter().string(from: Date())
         )
-        messages.append(optimistic)
+        if activeTaskId == taskId { messages.append(optimistic) }
+        if let idx = tasks.firstIndex(where: { $0.id == taskId }), tasks[idx].title == "New task" {
+            tasks[idx].title = String(display.prefix(50))
+        }
         pendingAttachments = []
         streamsByTaskId[taskId] = TaskStreamState()
 
@@ -336,6 +411,7 @@ final class AppState: ObservableObject {
             errorMessage = error.localizedDescription
             clearStream(taskId)
         }
+        return true
     }
 
     private func handleStreamEvent(taskId: String, event: StreamEvent) {
@@ -404,6 +480,13 @@ final class AppState: ObservableObject {
                     )
                 }
             }
+        case "context":
+            if let data = event.data {
+                patchStream(taskId) { state in
+                    state.events.removeAll { $0.type == "context" }
+                    state.events.append(ToolEvent(type: "context", data: data))
+                }
+            }
         case "done":
             let stream = streamsByTaskId[taskId]
             let flushedEvents: [ToolEvent] = {
@@ -450,7 +533,7 @@ final class AppState: ObservableObject {
     private func appendTextSegment(_ text: String, to state: inout TaskStreamState) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let last = state.events.last, last.type == "text", last.data == trimmed {
+        if let last = state.events.last(where: { $0.type != "context" }), last.type == "text", last.data == trimmed {
             return
         }
         state.events.append(
@@ -654,6 +737,36 @@ final class AppState: ObservableObject {
             return text
         }
         return text
+    }
+
+    /// Latest token breakdown of the open task (live stream first, then history).
+    var contextUsage: ContextUsage? {
+        let events = streamingEvents + messages.reversed().flatMap { $0.toolEvents.reversed() }
+        guard let json = events.first(where: { $0.type == "context" })?.data else { return nil }
+        return try? JSONDecoder().decode(ContextUsage.self, from: Data(json.utf8))
+    }
+
+    /// Clears old tool results from the model view. Returns a message for the user.
+    func compactActiveTask() async -> String {
+        guard let id = activeTaskId else { return "" }
+        do {
+            let result = try await api.compactTask(id)
+            return result.cleared > 0
+                ? "도구 결과 \(result.cleared)건 정리: \(result.before) → \(result.after) tokens (대략)"
+                : "정리할 도구 결과가 없습니다."
+        } catch {
+            return "Compact에 실패했습니다."
+        }
+    }
+
+    func searchTasks(_ query: String) async -> [AgentTask] {
+        (try? await api.searchTasks(query)) ?? []
+    }
+
+    /// Search results can include tasks outside the loaded list.
+    func openTask(_ task: AgentTask) async {
+        if !tasks.contains(where: { $0.id == task.id }) { tasks.append(task) }
+        await selectTask(task.id)
     }
 
     func removeAttachment(_ id: UUID) {

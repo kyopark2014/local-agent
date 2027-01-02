@@ -7,6 +7,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isDropTargeted = false
     @State private var pasteMonitor: Any?
+    @State private var optionsOpen = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,11 @@ struct ChatView: View {
             guard !appState.isStreaming && !appState.isUploading else { return false }
             return handleDrop(providers)
         }
-        .onAppear { installPasteMonitor() }
+        .onAppear {
+            draft = appState.draft
+            installPasteMonitor()
+        }
+        .onChange(of: draft) { _, value in appState.draft = value }
         .onDisappear { removePasteMonitor() }
         .overlay {
             if isDropTargeted {
@@ -35,23 +40,28 @@ struct ChatView: View {
 
     private var taskHeader: some View {
         HStack(spacing: 8) {
-            Image(systemName: "folder")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(CodexTheme.textSecondary)
+            if !appState.sidebarVisible {
+                Button {
+                    appState.sidebarVisible = true
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.ui(13))
+                        .foregroundStyle(CodexTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("사이드바 보기 (⌘B)")
+            }
             Text(taskTitle)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ui(13, .medium))
                 .foregroundStyle(CodexTheme.textPrimary)
                 .lineLimit(1)
             Spacer()
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .frame(height: 44)
         .background(CodexTheme.canvas)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(CodexTheme.border)
-                .frame(height: 1)
-        }
     }
 
     private var taskTitle: String {
@@ -110,12 +120,13 @@ struct ChatView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            Text("Amazon Bedrock 기반 에이전트입니다.")
-                .font(.system(size: 14))
-            Text("메뉴에서 Skill, MCP, Model을 설정하고 대화를 시작하세요.")
-                .font(.system(size: 13))
+            Text("무엇을 도와드릴까요?")
+                .font(.ui(22, .medium))
+                .foregroundStyle(CodexTheme.textPrimary)
+            Text("입력창의 +에서 Skill과 MCP를, 오른쪽에서 모델을 고를 수 있습니다.")
+                .font(.ui(13))
+                .foregroundStyle(CodexTheme.textSecondary)
         }
-        .foregroundStyle(CodexTheme.textSecondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CodexTheme.canvas)
@@ -135,7 +146,7 @@ struct ChatView: View {
         VStack(spacing: appState.composerBanner != nil ? 14 : 0) {
             if let banner = appState.composerBanner {
                 Text(banner)
-                    .font(.system(size: 13))
+                    .font(.ui(13))
                     .foregroundStyle(
                         appState.composerBannerIsError
                             ? Color(red: 0.98, green: 0.55, blue: 0.55)
@@ -169,10 +180,10 @@ struct ChatView: View {
                                 } else {
                                     VStack(spacing: 4) {
                                         Image(systemName: "doc.fill")
-                                            .font(.system(size: 18))
+                                            .font(.ui(18))
                                             .foregroundStyle(CodexTheme.textSecondary)
                                         Text(item.name)
-                                            .font(.system(size: 9))
+                                            .font(.ui(9))
                                             .foregroundStyle(CodexTheme.textMuted)
                                             .lineLimit(2)
                                             .multilineTextAlignment(.center)
@@ -210,7 +221,7 @@ struct ChatView: View {
                     axis: .vertical
                 )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
+                    .font(.ui(14))
                     .foregroundStyle(CodexTheme.textPrimary)
                     .lineLimit(1...8)
                     .padding(.horizontal, 4)
@@ -222,32 +233,43 @@ struct ChatView: View {
                         send()
                     }
 
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button {
-                        pickRagFiles()
+                        optionsOpen = true
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.ui(15))
                             .foregroundStyle(CodexTheme.textSecondary)
                             .frame(width: 28, height: 28)
-                            .background(CodexTheme.elevated2)
-                            .clipShape(Circle())
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Upload to RAG (PDF, docs → S3 + Knowledge Base)")
+                    .help("업로드, Skill, MCP, Guardrail, Memory")
                     .disabled(!inputEnabled)
+                    .popover(isPresented: $optionsOpen, arrowEdge: .top) {
+                        ComposerOptionsView {
+                            optionsOpen = false
+                            pickRagFiles()
+                        }
+                        .environmentObject(appState)
+                    }
 
                     Spacer(minLength: 0)
+
+                    if let usage = appState.contextUsage {
+                        ContextUsageButton(usage: usage)
+                    }
+                    modelMenu
 
                     Button {
                         guard canSend else { return }
                         send()
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(canSend ? CodexTheme.accent : CodexTheme.accent.opacity(0.45))
+                            .font(.ui(12, .bold))
+                            .foregroundStyle(CodexTheme.canvas)
+                            .frame(width: 30, height: 30)
+                            .background(canSend ? CodexTheme.accent : CodexTheme.textMuted.opacity(0.45))
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -259,9 +281,10 @@ struct ChatView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CodexTheme.elevated)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(CodexTheme.border))
+            .background(CodexTheme.composer)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(CodexTheme.border))
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
             .opacity(appState.isStreaming ? 0.55 : 1)
             .chatContentColumn()
             .padding(.top, appState.composerBanner != nil ? 0 : 16)
@@ -270,11 +293,31 @@ struct ChatView: View {
         }
     }
 
+    private var modelMenu: some View {
+        Menu {
+            ForEach(appState.config?.models ?? [], id: \.self) { name in
+                Toggle(name, isOn: Binding(
+                    get: { appState.activeTask?.modelName == name },
+                    set: { _ in Task { await appState.patchActiveTask(["model_name": name]) } }
+                ))
+            }
+        } label: {
+            Text((appState.activeTask?.modelName ?? "Model")
+                .replacingOccurrences(of: "Claude ", with: "")
+                .replacingOccurrences(of: "OpenAI ", with: ""))
+                .font(.ui(12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(appState.activeTask == nil || appState.isStreaming)
+    }
+
     /// 스트리밍·업로드 중에는 새 입력을 받지 않음
     private var inputEnabled: Bool {
         appState.activeTask != nil
             && !appState.isStreaming
             && !appState.isUploading
+            && !appState.isCreatingTask
     }
 
     private var canSend: Bool {
@@ -286,7 +329,9 @@ struct ChatView: View {
     private func send() {
         let text = draft
         draft = ""
-        Task { await appState.sendMessage(text: text) }
+        Task {
+            if await !appState.sendMessage(text: text), draft.isEmpty { draft = text }
+        }
     }
 
     private func pickRagFiles() {
@@ -406,18 +451,15 @@ struct MessageBubble: View {
             HStack {
                 Spacer(minLength: 48)
                 VStack(alignment: .trailing, spacing: 6) {
-                    if !message.images.isEmpty {
-                        Text(message.images.map { URL(string: $0)?.lastPathComponent ?? ($0 as NSString).lastPathComponent }.joined(separator: ", "))
-                            .font(.caption2)
-                            .foregroundStyle(CodexTheme.textMuted)
-                    }
+                    ForEach(message.images, id: \.self) { MessageImage(source: $0) }
                     Text(message.content)
-                        .font(.system(size: 13))
+                        .font(.ui(14))
+                        .lineSpacing(4)
                         .foregroundStyle(CodexTheme.textPrimary)
                         .textSelection(.enabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(CodexTheme.elevated2.opacity(0.85))
+                        .background(CodexTheme.elevated)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .contextMenu {
                             Button("Copy") {
@@ -435,11 +477,7 @@ struct MessageBubble: View {
                     liveText: "",
                     live: false
                 )
-                if !message.images.isEmpty {
-                    Text(message.images.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundStyle(CodexTheme.textMuted)
-                }
+                ForEach(message.images, id: \.self) { MessageImage(source: $0) }
                 if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     MessageCopyButton(text: message.content)
                 }
@@ -449,12 +487,59 @@ struct MessageBubble: View {
     }
 }
 
+/// Inline preview for an attached or generated image; click to open.
+struct MessageImage: View {
+    let source: String
+
+    private var url: URL? {
+        source.hasPrefix("http") ? URL(string: source) : URL(fileURLWithPath: source)
+    }
+
+    var body: some View {
+        if let url {
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
+                if url.isFileURL, let image = NSImage(contentsOf: url) {
+                    preview(Image(nsImage: image))
+                } else if url.isFileURL {
+                    fileName(url)
+                } else {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            preview(image)
+                        } else {
+                            fileName(url)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help(url.lastPathComponent)
+        }
+    }
+
+    private func preview(_ image: Image) -> some View {
+        image
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 320, maxHeight: 240)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func fileName(_ url: URL) -> some View {
+        Label(url.lastPathComponent, systemImage: "photo")
+            .font(.ui(12))
+            .foregroundStyle(CodexTheme.textMuted)
+    }
+}
+
 struct StreamingBubble: View {
     let text: String
     let events: [ToolEvent]
 
     var body: some View {
-        if events.isEmpty && text.isEmpty {
+        if events.allSatisfy({ $0.type == "context" }) && text.isEmpty {
             ThinkingIndicator()
         } else {
             AssistantTimelineView(content: text, events: events, liveText: text, live: true)
@@ -621,7 +706,7 @@ struct ThinkingIndicator: View {
             Text(String(repeating: ".", count: dotCount))
                 .frame(width: 18, alignment: .leading)
         }
-        .font(.system(size: 13, weight: .medium))
+        .font(.ui(13, .medium))
         .foregroundStyle(CodexTheme.textSecondary)
         .opacity(0.55 + Double(dotCount) * 0.12)
         .animation(.easeInOut(duration: 0.28), value: dotCount)

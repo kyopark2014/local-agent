@@ -36,7 +36,7 @@ else
   echo "    lsof not found; skipping port check"
 fi
 
-echo "==> Starting uvicorn on 0.0.0.0:${PORT}"
+echo "==> Starting uvicorn on 127.0.0.1:${PORT}"
 echo "    Open http://localhost:${PORT}"
 
 # Prefer python3.13: PATH uvicorn may resolve to Homebrew Python 3.14,
@@ -49,4 +49,4 @@ else
   PYTHON=(python)
 fi
 echo "    Using: ${PYTHON[*]} ($(${PYTHON[*]} -c 'import sys; print(sys.version.split()[0])'))"
-exec "${PYTHON[@]}" -m uvicorn application.server:app --host 0.0.0.0 --port "${PORT}"
+exec "${PYTHON[@]}" -m uvicorn application.server:app --host 127.0.0.1 --port "${PORT}"

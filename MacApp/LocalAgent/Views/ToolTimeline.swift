@@ -30,21 +30,21 @@ struct ToolTimelineView: View {
                     HStack(spacing: 8) {
                         if live {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.ui(11, .semibold))
                                 .foregroundStyle(CodexTheme.textMuted)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                             Text("도구 실행 \(steps.count)단계")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.ui(13, .semibold))
                                 .foregroundStyle(CodexTheme.textSecondary)
                             Spacer(minLength: 0)
                         } else {
                             Text(ToolActivity.summaryText(steps))
-                                .font(.system(size: 13))
+                                .font(.ui(13))
                                 .foregroundStyle(CodexTheme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.ui(11, .semibold))
                                 .foregroundStyle(CodexTheme.textMuted)
                                 .rotationEffect(.degrees(open ? 180 : 0))
                         }
@@ -116,18 +116,18 @@ private struct TimelineStepRow: View {
                         .padding(.leading, -1)
 
                     Image(systemName: ToolActivity.iconKind(for: step.base).systemName)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.ui(11, .medium))
                         .foregroundStyle(CodexTheme.textMuted)
                         .frame(width: 14)
 
                     Text(ToolActivity.stepLabel(step))
-                        .font(.system(size: 13))
+                        .font(.ui(13))
                         .foregroundStyle(CodexTheme.textSecondary)
                         .lineLimit(1)
 
                     if step.info == nil, let target = ToolActivity.target(for: step.base) {
                         Text(target)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ui(12, .semibold))
                             .foregroundStyle(CodexTheme.textPrimary)
                             .lineLimit(1)
                     }
@@ -136,7 +136,7 @@ private struct TimelineStepRow: View {
 
                     if let duration = ToolActivity.stepDuration(step) {
                         Text(duration)
-                            .font(.system(size: 11))
+                            .font(.ui(11))
                             .foregroundStyle(CodexTheme.textMuted)
                     }
 
@@ -147,7 +147,7 @@ private struct TimelineStepRow: View {
 
                     if expandable {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.ui(10, .semibold))
                             .foregroundStyle(CodexTheme.textMuted)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
@@ -162,10 +162,10 @@ private struct TimelineStepRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let call = step.call {
                         Text(callTitle(call))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.ui(11, .semibold))
                             .foregroundStyle(CodexTheme.textSecondary)
                         Text(ToolActivity.formatToolInput(call.input))
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.ui(12, design: .monospaced))
                             .foregroundStyle(CodexTheme.textMuted)
                             .textSelection(.enabled)
                             .contextMenu {
@@ -178,10 +178,10 @@ private struct TimelineStepRow: View {
                     }
                     if let result = step.result {
                         Text("결과")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.ui(11, .semibold))
                             .foregroundStyle(CodexTheme.textSecondary)
                         Text(ToolActivity.formatToolPayload(result.data))
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.ui(12, design: .monospaced))
                             .foregroundStyle(CodexTheme.textMuted)
                             .textSelection(.enabled)
                             .contextMenu {
@@ -194,7 +194,7 @@ private struct TimelineStepRow: View {
                     }
                     if let info = step.info {
                         Text(ToolActivity.formatToolPayload(info.data))
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.ui(12, design: .monospaced))
                             .foregroundStyle(CodexTheme.textMuted)
                             .textSelection(.enabled)
                             .contextMenu {
@@ -222,7 +222,7 @@ private struct TimelineStepRow: View {
 
     private var dotColor: Color {
         if failed { return Color(red: 0.86, green: 0.35, blue: 0.35) }
-        if done { return CodexTheme.accent }
+        if done { return CodexTheme.success }
         if pending { return Color(red: 0.91, green: 0.64, blue: 0.23) }
         return CodexTheme.textMuted
     }

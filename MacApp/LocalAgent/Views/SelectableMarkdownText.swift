@@ -78,8 +78,7 @@ final class SelectableMarkdownContainer: NSView {
 
     private func applyLinkAttributes() {
         textView.linkTextAttributes = [
-            .foregroundColor: CodexTheme.nsAccent,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .foregroundColor: CodexTheme.nsLink,
             .cursor: NSCursor.pointingHand,
         ]
     }
@@ -158,7 +157,7 @@ struct MessageCopyButton: View {
 
     var body: some View {
         Button {
-            MarkdownAttributedString.copyToPasteboard(plainCopyText)
+            MarkdownAttributedString.copyToPasteboard(text)
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 copied = false
@@ -166,25 +165,17 @@ struct MessageCopyButton: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ui(12, .medium))
                 Text(copied ? "복사됨" : "복사")
-                    .font(.system(size: 12))
+                    .font(.ui(12))
             }
-            .foregroundStyle(copied ? CodexTheme.accent : CodexTheme.textSecondary)
+            .foregroundStyle(copied ? CodexTheme.success : CodexTheme.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(CodexTheme.elevated)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("결과 복사")
         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-
-    private var plainCopyText: String {
-        let rendered = MarkdownAttributedString.make(text).string
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return rendered.isEmpty ? text : rendered
     }
 }

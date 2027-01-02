@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct RootView: View {
@@ -23,12 +24,6 @@ struct RootView: View {
                     .background(Color.red.opacity(0.85))
                     .onTapGesture { appState.errorMessage = nil }
             }
-        }
-        .task {
-            await appState.bootstrap()
-        }
-        .onDisappear {
-            appState.shutdown()
         }
     }
 }
@@ -63,18 +58,18 @@ struct OnboardingView: View {
     private var modalCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Seyeon")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.ui(18, .semibold))
                 .foregroundStyle(CodexTheme.textPrimary)
                 .padding(.bottom, 8)
 
             Text("시작하려면 User ID를 입력하세요.")
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .foregroundStyle(CodexTheme.textSecondary)
                 .padding(.bottom, 16)
 
             TextField("예: user01", text: $draft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.ui(14))
                 .foregroundStyle(CodexTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -100,8 +95,8 @@ struct OnboardingView: View {
                 Spacer(minLength: 0)
                 Button(action: submit) {
                     Text("시작")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white)
+                        .font(.ui(13, .medium))
+                        .foregroundStyle(CodexTheme.canvas)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(
@@ -149,7 +144,7 @@ struct OnboardingView: View {
 
     private func color(for status: ServerStatus) -> Color {
         switch status {
-        case .ready: return CodexTheme.accent
+        case .ready: return CodexTheme.success
         case .starting: return .orange
         case .offline: return .gray
         case .error: return .red
@@ -159,29 +154,42 @@ struct OnboardingView: View {
 
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var configPanel: SidebarConfigPanel?
+    @State private var dragStartWidth: Double?
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView(configPanel: $configPanel)
-                .frame(width: 268)
+            if appState.sidebarVisible {
+                SidebarView()
+                    .frame(width: appState.sidebarWidth)
 
-            Rectangle()
-                .fill(CodexTheme.border)
-                .frame(width: 1)
-
-            ZStack {
-                ChatView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // 메인(채팅) 영역을 누르면 선택 패널을 Done처럼 닫고 적용
-                if configPanel != nil {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { configPanel = nil }
-                }
+                Rectangle()
+                    .fill(CodexTheme.border)
+                    .frame(width: 1)
+                    .overlay(resizeHandle)
+                    .zIndex(1)
             }
+
+            ChatView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(CodexTheme.canvas)
+    }
+
+    private var resizeHandle: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartWidth ?? appState.sidebarWidth
+                        dragStartWidth = start
+                        appState.sidebarWidth = min(420, max(200, start + value.translation.width))
+                    }
+                    .onEnded { _ in dragStartWidth = nil }
+            )
     }
 }

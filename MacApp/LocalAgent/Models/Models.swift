@@ -343,6 +343,23 @@ struct AnyCodable: Codable, Hashable {
     }
 }
 
+struct ContextUsage: Codable {
+    var total: Int
+    var parts: [String: Int]?
+    var contextWindow: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case total, parts
+        case contextWindow = "context_window"
+    }
+}
+
+struct CompactResult: Codable {
+    var cleared: Int
+    var before: Int
+    var after: Int
+}
+
 enum ServerStatus: Equatable {
     case offline
     case starting
