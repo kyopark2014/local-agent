@@ -1,11 +1,49 @@
+import AppKit
 import SwiftUI
+
+private let mainWindowID = "main"
+
+/// Brings the main window back when the Dock icon is clicked after it was closed.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindow: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Not `hasVisibleWindows`: the Settings window alone would count as visible.
+        let window = sender.windows.first {
+            $0.identifier?.rawValue.hasPrefix(mainWindowID) == true
+                && ($0.isVisible || $0.isMiniaturized)
+        }
+        if let window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else if let openMainWindow {
+            openMainWindow()
+        } else {
+            return true
+        }
+        return false
+    }
+}
+
+/// Hands SwiftUI's `openWindow` action to the app delegate.
+private struct ReopenHandler: ViewModifier {
+    let appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            appDelegate.openMainWindow = { openWindow(id: mainWindowID) }
+        }
+    }
+}
 
 @main
 struct LocalAgentApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
 
     var body: some Scene {
-        WindowGroup("Seyeon") {
+        WindowGroup("Seyeon", id: mainWindowID) {
             RootView()
                 .environmentObject(appState)
                 .preferredColorScheme(appState.appearance.colorScheme)
@@ -13,6 +51,7 @@ struct LocalAgentApp: App {
                 .id("\(appState.appearance.rawValue)-\(appState.textScale)")
                 .frame(minWidth: 820, minHeight: 600)
                 .task { await appState.bootstrap() }
+                .modifier(ReopenHandler(appDelegate: appDelegate))
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
