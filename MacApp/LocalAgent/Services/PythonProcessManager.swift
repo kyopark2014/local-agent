@@ -15,7 +15,9 @@ final class PythonProcessManager: ObservableObject {
         api.baseURL = URL(string: "http://127.0.0.1:\(port)")!
     }
 
-    var repoRoot: URL {
+    var repoRoot: URL { Self.projectRoot }
+
+    static var projectRoot: URL {
         if let stored = UserDefaults.standard.string(forKey: "repoRoot"), !stored.isEmpty {
             return URL(fileURLWithPath: stored)
         }

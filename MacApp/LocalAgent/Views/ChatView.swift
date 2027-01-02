@@ -523,6 +523,7 @@ struct MessageBubble: View {
                     live: false
                 )
                 ForEach(message.images, id: \.self) { MessageImage(source: $0) }
+                FileCards(text: message.content)
                 if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     MessageActions(
                         text: message.content,
