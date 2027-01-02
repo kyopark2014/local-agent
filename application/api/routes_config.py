@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -82,7 +83,8 @@ def get_config():
     default_skills, default_mcp = utils.get_initial_tool_defaults()
     default_skills = [s for s in default_skills if s in skill_options]
     default_mcp = [m for m in default_mcp if m in mcp_options]
-    if not default_skills and "skill-creator" in skill_options:
+    never_saved = not os.path.exists(utils.favorite_tools_path)
+    if never_saved and "skill-creator" in skill_options:
         default_skills = ["skill-creator"]
     if not default_mcp:
         logger.info("No initial MCP defaults matched current capability list")
@@ -101,8 +103,17 @@ def get_config():
     }
 
 
+_defaults_lock = threading.Lock()
+
+
 @router.patch("/defaults")
 def patch_defaults(body: DefaultsPatch):
+    with _defaults_lock:
+        _save_defaults(body)
+    return {"ok": True}
+
+
+def _save_defaults(body: DefaultsPatch) -> None:
     config = utils.load_config()
     utils.save_favorite_tools(
         skills=body.default_skills,
@@ -110,5 +121,4 @@ def patch_defaults(body: DefaultsPatch):
     )
     if body.default_model is not None:
         config["default_model"] = body.default_model
-    utils.save_config(config)
-    return {"ok": True}
+        utils.save_config(config)

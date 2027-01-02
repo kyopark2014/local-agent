@@ -6,6 +6,7 @@ import boto3
 import os
 import shutil
 import tempfile
+import threading
 import unicodedata
 import mimetypes
 from urllib import parse
@@ -262,17 +263,30 @@ def load_favorite_tools() -> dict[str, list[str]]:
     return favorites
 
 
+# Requests are handled in parallel; each save reads the file before rewriting it.
+_favorites_lock = threading.Lock()
+
+
 def save_favorite_tools(
     *, skills: list[str] | None = None, mcp_servers: list[str] | None = None
 ) -> dict[str, list[str]]:
-    favorites = load_favorite_tools()
-    if skills is not None:
-        favorites["SKILL"] = [v for v in skills if isinstance(v, str) and v.strip()]
-    if mcp_servers is not None:
-        favorites["MCP"] = [v for v in mcp_servers if isinstance(v, str) and v.strip()]
+    with _favorites_lock:
+        favorites = load_favorite_tools()
+        if skills is not None:
+            favorites["SKILL"] = [v for v in skills if isinstance(v, str) and v.strip()]
+        if mcp_servers is not None:
+            favorites["MCP"] = [v for v in mcp_servers if isinstance(v, str) and v.strip()]
 
-    with open(favorite_tools_path, "w", encoding="utf-8") as f:
-        json.dump(favorites, f, ensure_ascii=False, indent=2)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix="favorite_tools.", suffix=".tmp", dir=os.path.dirname(favorite_tools_path)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(favorites, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, favorite_tools_path)
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
     return favorites
 
 

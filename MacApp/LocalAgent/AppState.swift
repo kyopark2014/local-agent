@@ -14,6 +14,8 @@ final class AppState: ObservableObject {
     @Published var tasks: [AgentTask] = []
     @Published var activeTaskId: String?
     @Published var messages: [ChatMessage] = []
+    private var saveChain: Task<Void, Never>?
+    private var pendingSaves = 0
     /// Task whose history is being fetched after it was selected.
     @Published private var loadingTaskId: String?
     var isLoadingMessages: Bool { loadingTaskId != nil && loadingTaskId == activeTaskId }
@@ -257,7 +259,7 @@ final class AppState: ObservableObject {
 
     func newTask() {
         guard let config else { return }
-        // agent-skills: New task는 현재 task의 Skill/MCP/Model을 상속
+        // New task는 마지막으로 선택한 Skill/MCP로 시작하고, Model은 현재 task를 상속
         let source = activeTask
         draftTask = AgentTask(
             id: "",
@@ -265,8 +267,8 @@ final class AppState: ObservableObject {
             title: "New task",
             runtimeSessionId: "",
             modelName: source?.modelName ?? config.defaultModel,
-            skills: source?.skills ?? config.defaultSkills,
-            mcpServers: source?.mcpServers ?? config.defaultMcpServers,
+            skills: config.defaultSkills,
+            mcpServers: config.defaultMcpServers,
             guardrailEnabled: source?.guardrailEnabled ?? false,
             memoryEnabled: source?.memoryEnabled ?? false,
             pinned: false,
@@ -349,59 +351,63 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Shows the change at once and saves it after any earlier change, so a
+    /// slow request cannot overwrite a newer selection.
     func patchActiveTask(_ fields: [String: Any]) async {
-        if activeTaskId == nil, var draft = draftTask {
-            draft.modelName = fields["model_name"] as? String ?? draft.modelName
-            draft.skills = fields["skills"] as? [String] ?? draft.skills
-            draft.mcpServers = fields["mcp_servers"] as? [String] ?? draft.mcpServers
-            draft.guardrailEnabled = fields["guardrail_enabled"] as? Bool ?? draft.guardrailEnabled
-            draft.memoryEnabled = fields["memory_enabled"] as? Bool ?? draft.memoryEnabled
+        let id = activeTaskId
+        rememberConfigDefaults(from: fields)
+        if id == nil, var draft = draftTask {
+            apply(fields, to: &draft)
             draftTask = draft
-            await rememberConfigDefaults(from: fields)
-            return
+        } else if let index = tasks.firstIndex(where: { $0.id == id }) {
+            apply(fields, to: &tasks[index])
         }
-        guard let id = activeTaskId else { return }
-        do {
-            let updated = try await api.patchTask(id, fields: fields)
-            if let idx = tasks.firstIndex(where: { $0.id == id }) {
-                tasks[idx] = updated
-            }
-            // Skill/MCP/Model 변경은 config defaults에도 기억 (다음 New task·재시작용)
-            await rememberConfigDefaults(from: fields)
-        } catch {
-            errorMessage = error.localizedDescription
+
+        let previous = saveChain
+        pendingSaves += 1
+        let save = Task {
+            await previous?.value
+            await self.save(fields, taskId: id)
+            self.pendingSaves -= 1
         }
+        saveChain = save
+        await save.value
     }
 
-    /// tasks.db PATCH와 함께 config.json defaults도 갱신
-    private func rememberConfigDefaults(from fields: [String: Any]) async {
+    private func apply(_ fields: [String: Any], to task: inout AgentTask) {
+        task.modelName = fields["model_name"] as? String ?? task.modelName
+        task.skills = fields["skills"] as? [String] ?? task.skills
+        task.mcpServers = fields["mcp_servers"] as? [String] ?? task.mcpServers
+        task.guardrailEnabled = fields["guardrail_enabled"] as? Bool ?? task.guardrailEnabled
+        task.memoryEnabled = fields["memory_enabled"] as? Bool ?? task.memoryEnabled
+    }
+
+    /// The last selection, used by the next New task.
+    private func rememberConfigDefaults(from fields: [String: Any]) {
+        guard var cfg = config else { return }
+        cfg.defaultSkills = fields["skills"] as? [String] ?? cfg.defaultSkills
+        cfg.defaultMcpServers = fields["mcp_servers"] as? [String] ?? cfg.defaultMcpServers
+        cfg.defaultModel = fields["model_name"] as? String ?? cfg.defaultModel
+        config = cfg
+    }
+
+    private func save(_ fields: [String: Any], taskId: String?) async {
         var defaults: [String: Any] = [:]
-        if let skills = fields["skills"] as? [String] {
-            defaults["default_skills"] = skills
-        }
-        if let mcp = fields["mcp_servers"] as? [String] {
-            defaults["default_mcp_servers"] = mcp
-        }
-        if let model = fields["model_name"] as? String {
-            defaults["default_model"] = model
-        }
-        guard !defaults.isEmpty else { return }
+        if let skills = fields["skills"] { defaults["default_skills"] = skills }
+        if let mcp = fields["mcp_servers"] { defaults["default_mcp_servers"] = mcp }
+        if let model = fields["model_name"] { defaults["default_model"] = model }
         do {
-            try await api.patchDefaults(defaults)
-            if var cfg = config {
-                if let skills = defaults["default_skills"] as? [String] {
-                    cfg.defaultSkills = skills
+            if let taskId {
+                let updated = try await api.patchTask(taskId, fields: fields)
+                // With newer changes still queued, this reply is already out of date.
+                if pendingSaves == 1, let index = tasks.firstIndex(where: { $0.id == taskId }) {
+                    tasks[index] = updated
                 }
-                if let mcp = defaults["default_mcp_servers"] as? [String] {
-                    cfg.defaultMcpServers = mcp
-                }
-                if let model = defaults["default_model"] as? String {
-                    cfg.defaultModel = model
-                }
-                config = cfg
             }
+            if !defaults.isEmpty { try await api.patchDefaults(defaults) }
         } catch {
-            // task DB 저장은 성공했으므로 defaults 실패는 UI를 막지 않음
+            errorMessage = "설정을 저장하지 못했습니다: \(error.localizedDescription)"
+            await refreshTasks()
         }
     }
 
@@ -412,6 +418,7 @@ final class AppState: ObservableObject {
         let files = pendingAttachments.map(\.url)
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return false }
+        await saveChain?.value
         var target = activeTaskId
         if target == nil { target = await createTaskFromDraft() }
         guard let taskId = target else { return false }
