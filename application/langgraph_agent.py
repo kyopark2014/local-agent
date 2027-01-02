@@ -6,6 +6,9 @@ import utils
 import agentcore_sigv4_auth
 import sys
 import subprocess
+import signal
+import time
+import run_cancel
 
 from langgraph.prebuilt import ToolNode
 from typing import Literal, NotRequired
@@ -483,11 +486,9 @@ def bash(command: str) -> str:
     _ensure_cli_scripts_on_path()
     _ensure_user_site_on_sys_path()
     _ensure_node_path()
-    result = subprocess.run(
-        command, shell=True, capture_output=True, text=True,
-        cwd=WORKING_DIR, timeout=300,
-        env=os.environ,
-    )
+    result = _run_stoppable(command, timeout=300)
+    if result is None:
+        return "Cancelled by user"
     # pip install may have just created ~/.local/.../site-packages
     _ensure_user_site_on_sys_path()
     parts = []
@@ -498,6 +499,33 @@ def bash(command: str) -> str:
     if result.returncode != 0:
         parts.append(f"Return code: {result.returncode}")
     return "\n".join(parts) if parts else "(no output)"
+
+def _run_stoppable(command: str, timeout: int):
+    """Like subprocess.run, but returns None when the user stops the turn."""
+    session_id = chat.active_session_id
+    # Own process group, so stopping also ends the shell's children.
+    proc = subprocess.Popen(
+        command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=WORKING_DIR, env=os.environ, start_new_session=True,
+    )
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if run_cancel.is_cancelled(session_id):
+                return None
+            try:
+                stdout, stderr = proc.communicate(timeout=0.25)
+                return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    raise
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
 
 def get_builtin_tools() -> list:
     """Return the list of built-in tools for the skill-aware agent."""

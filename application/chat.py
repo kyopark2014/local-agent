@@ -15,6 +15,7 @@ import langgraph_agent
 import identity_tool_interceptor
 import mcp_config
 import skill
+import run_cancel
 
 from langchain_core.documents import Document
 from urllib import parse
@@ -2176,6 +2177,68 @@ def run_agent(
     )
 
 
+async def _heal_cancelled_checkpoint(app, agent_config) -> None:
+    """Ensure pending AIMessage.tool_calls have ToolMessages so the next turn can continue."""
+    if app is None or agent_config is None:
+        return
+    state = await app.aget_state(agent_config)
+    values = getattr(state, "values", None) or {}
+    messages = values.get("messages") or []
+    if not messages:
+        return
+    last = messages[-1]
+    stopped = AIMessage(content="(사용자가 이 요청을 중지했습니다. 다시 실행하지 않습니다.)")
+    if not (isinstance(last, AIMessage) and getattr(last, "tool_calls", None)):
+        if not isinstance(last, AIMessage):
+            await app.aupdate_state(agent_config, {"messages": [stopped]}, as_node="agent")
+        return
+    tool_msgs = []
+    for tc in last.tool_calls:
+        tid = tc.get("id") if isinstance(tc, dict) else None
+        if tid:
+            tool_msgs.append(
+                ToolMessage(content="Cancelled by user", tool_call_id=tid)
+            )
+    if not tool_msgs:
+        return
+    logger.info(
+        "Healing cancelled checkpoint with %s ToolMessage(s)", len(tool_msgs)
+    )
+    await app.aupdate_state(agent_config, {"messages": tool_msgs}, as_node="action")
+    await app.aupdate_state(agent_config, {"messages": [stopped]}, as_node="agent")
+
+
+async def _until_cancelled(stream, session_id):
+    """Yield from ``stream`` until it ends or Stop is pressed, even mid-tool."""
+    items: asyncio.Queue = asyncio.Queue()
+    end = object()
+
+    async def pump():
+        try:
+            async for item in stream:
+                items.put_nowait(item)
+        finally:
+            items.put_nowait(end)
+
+    # One task drives the whole stream, so LangGraph keeps a single context.
+    task = asyncio.create_task(pump())
+    try:
+        while not run_cancel.is_cancelled(session_id):
+            try:
+                item = await asyncio.wait_for(items.get(), timeout=0.25)
+            except asyncio.TimeoutError:
+                continue
+            if item is end:
+                break
+            yield item
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def run_langgraph_agent(
     query: str,
     mcp_servers: list,
@@ -2257,9 +2320,8 @@ async def run_langgraph_agent(
             stop_reason = reason
             logger.info(f"[stop_reason] {stop_reason}")
 
-    async for _mode, stream in app.astream(
-        inputs, agent_config, stream_mode=["messages", "custom"]
-    ):
+    events = app.astream(inputs, agent_config, stream_mode=["messages", "custom"])
+    async for _mode, stream in _until_cancelled(events, session_id):
         if _mode == "custom":
             if isinstance(stream, dict) and stream.get("context_breakdown") and notification_queue is not None:
                 try:
@@ -2396,6 +2458,14 @@ async def run_langgraph_agent(
 
     # Final stop_reason wins even when earlier turns left preamble text
     # (e.g. "확인해보겠습니다" + tools, then empty refusal).
+    if run_cancel.is_cancelled(session_id):
+        # Keep the partial text; unanswered tool calls need a result for the next turn.
+        try:
+            await _heal_cancelled_checkpoint(app, agent_config)
+        except Exception as e:
+            logger.warning(f"cancel checkpoint heal skipped: {e}")
+        return result, []
+
     skip_memory = False
     if stop_reason == "content_filtered":
         result = (

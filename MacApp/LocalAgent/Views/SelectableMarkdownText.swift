@@ -86,6 +86,12 @@ final class SelectableMarkdownContainer: NSView {
     func fittingHeight(for width: CGFloat) -> CGFloat {
         layoutText(width: width)
         let used = textView.layoutManager?.usedRect(for: textView.textContainer!).height ?? 0
+        // SwiftUI also measures at widths it never applies; put the visible text back,
+        // or it stays wrapped narrower than its frame and spills onto the row below.
+        if bounds.width > 0, abs(bounds.width - width) > 0.5 {
+            layoutText(width: bounds.width)
+            textView.frame = bounds
+        }
         return max(ceil(used), 16)
     }
 

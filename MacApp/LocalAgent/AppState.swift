@@ -26,6 +26,17 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(memoryEnabled, forKey: "memoryEnabled") }
     }
     @Published var isUploading: Bool = false
+    struct QueuedMessage: Identifiable, Hashable {
+        let id = UUID()
+        let text: String
+        let files: [String]
+    }
+    /// Messages typed while a reply is running, per task, in send order.
+    @Published private(set) var queuedByTaskId: [String: [QueuedMessage]] = [:]
+    /// Tasks with a send in progress; covers the gap between queued messages.
+    @Published private(set) var sendingTaskIds: Set<String> = []
+    /// Stopped by the user: the queue waits instead of sending on its own.
+    private var pausedTaskIds: Set<String> = []
     /// Shown above the chat composer (agent-skills chat-upload-error / status)
     @Published var composerBanner: String?
     @Published var composerBannerIsError: Bool = false
@@ -197,6 +208,7 @@ final class AppState: ObservableObject {
         draftTask = nil
         messages = []
         streamsByTaskId = [:]
+        queuedByTaskId = [:]
         pendingAttachments = []
         errorMessage = nil
         api.clearCookies()
@@ -283,6 +295,7 @@ final class AppState: ObservableObject {
         do {
             try await api.deleteTask(id)
             tasks.removeAll { $0.id == id }
+            queuedByTaskId[id] = nil
             clearStream(id)
             if activeTaskId == id {
                 activeTaskId = tasks.first?.id
@@ -380,6 +393,7 @@ final class AppState: ObservableObject {
     }
 
     /// Returns false when nothing was sent, so the composer can keep the text.
+    /// While a reply is running the message waits in the task's queue.
     @discardableResult
     func sendMessage(text: String) async -> Bool {
         let files = pendingAttachments.map(\.url)
@@ -387,7 +401,67 @@ final class AppState: ObservableObject {
         guard !prompt.isEmpty || !files.isEmpty else { return false }
         var target = activeTaskId
         if target == nil { target = await createTaskFromDraft() }
-        guard let taskId = target, !isStreaming(taskId) else { return false }
+        guard let taskId = target else { return false }
+
+        queuedByTaskId[taskId, default: []].append(QueuedMessage(text: prompt, files: files))
+        // A new message after Stop resumes the queue.
+        pausedTaskIds.remove(taskId)
+        pendingAttachments = []
+        await drainQueue(taskId)
+        return true
+    }
+
+    /// Sends queued messages one by one. A failure keeps the rest in the queue.
+    func drainQueue(_ taskId: String) async {
+        guard !sendingTaskIds.contains(taskId) else { return }
+        sendingTaskIds.insert(taskId)
+        defer { sendingTaskIds.remove(taskId) }
+
+        while !pausedTaskIds.contains(taskId), let next = queuedByTaskId[taskId]?.first {
+            queuedByTaskId[taskId]?.removeFirst()
+            guard await dispatch(next, to: taskId) else { break }
+            // Reload before the next send, so a late reload cannot drop its bubble.
+            if queuedByTaskId[taskId]?.isEmpty == false, activeTaskId == taskId {
+                await loadMessages(for: taskId)
+            }
+        }
+    }
+
+    /// Stops the running reply. Queued messages stay until the user sends them.
+    func stopReply(_ taskId: String) async {
+        pausedTaskIds.insert(taskId)
+        await cancel(taskId)
+    }
+
+    /// Stops the running reply and sends this queued message next.
+    func sendQueuedNow(_ id: UUID, in taskId: String) async {
+        guard var queue = queuedByTaskId[taskId],
+              let index = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue.insert(queue.remove(at: index), at: 0)
+        queuedByTaskId[taskId] = queue
+        pausedTaskIds.remove(taskId)
+        if sendingTaskIds.contains(taskId) {
+            await cancel(taskId)
+        } else {
+            await drainQueue(taskId)
+        }
+    }
+
+    private func cancel(_ taskId: String) async {
+        do {
+            try await api.cancelTask(taskId)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeQueued(_ id: UUID, from taskId: String) {
+        queuedByTaskId[taskId]?.removeAll { $0.id == id }
+    }
+
+    /// Returns false when the reply failed.
+    private func dispatch(_ item: QueuedMessage, to taskId: String) async -> Bool {
+        let (prompt, files) = (item.text, item.files)
         if let task = tasks.first(where: { $0.id == taskId }),
            task.guardrailEnabled != guardrailEnabled || task.memoryEnabled != memoryEnabled {
             do {
@@ -398,6 +472,7 @@ final class AppState: ObservableObject {
                 if let idx = tasks.firstIndex(where: { $0.id == taskId }) { tasks[idx] = updated }
             } catch {
                 errorMessage = error.localizedDescription
+                queuedByTaskId[taskId, default: []].insert(item, at: 0)
                 return false
             }
         }
@@ -416,16 +491,17 @@ final class AppState: ObservableObject {
         if let idx = tasks.firstIndex(where: { $0.id == taskId }), tasks[idx].title == "New task" {
             tasks[idx].title = String(display.prefix(50))
         }
-        pendingAttachments = []
         streamsByTaskId[taskId] = TaskStreamState()
 
         var sawTerminalEvent = false
+        var failed = false
         do {
             try await api.streamChat(taskId: taskId, prompt: prompt, files: files) { [weak self] event in
                 guard let self else { return }
                 if event.type == "done" || event.type == "error" {
                     sawTerminalEvent = true
                 }
+                if event.type == "error" { failed = true }
                 self.handleStreamEvent(taskId: taskId, event: event)
             }
             // Stream closed without done/error: unlock the composer and reload persisted messages.
@@ -435,12 +511,14 @@ final class AppState: ObservableObject {
                     await loadMessages(for: taskId)
                 }
                 await refreshTasks()
+                failed = true
             }
         } catch {
             errorMessage = error.localizedDescription
             clearStream(taskId)
+            failed = true
         }
-        return true
+        return !failed
     }
 
     private func handleStreamEvent(taskId: String, event: StreamEvent) {

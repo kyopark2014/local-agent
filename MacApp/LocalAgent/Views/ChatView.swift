@@ -17,7 +17,7 @@ struct ChatView: View {
         }
         .background(CodexTheme.canvas)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
-            guard !appState.isStreaming && !appState.isUploading else { return false }
+            guard !appState.isUploading else { return false }
             return handleDrop(providers)
         }
         .onAppear {
@@ -204,7 +204,6 @@ struct ChatView: View {
                                         .foregroundStyle(.white, .black.opacity(0.55))
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(appState.isStreaming)
                                 .offset(x: 4, y: -4)
                             }
                         }
@@ -215,11 +214,13 @@ struct ChatView: View {
                 .padding(.bottom, 8)
             }
 
+            queuePanel
+
             // Codex-style composer: text on top, tools row (+ … send) below
             VStack(alignment: .leading, spacing: 10) {
                 TextField(
                     appState.isStreaming
-                        ? "응답 생성 중…"
+                        ? "응답 생성 중… 입력하면 대기열에 추가됩니다"
                         : "메시지를 입력하거나 이미지를 붙여넣으세요…",
                     text: $draft,
                     axis: .vertical
@@ -271,21 +272,32 @@ struct ChatView: View {
                     }
                     modelMenu
 
-                    Button {
-                        guard canSend else { return }
-                        send()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.ui(12, .bold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 30, height: 30)
-                            .background(canSend ? CodexTheme.send : CodexTheme.textMuted.opacity(0.45))
-                            .clipShape(Circle())
+                    // While a reply runs and nothing is typed, this button stops it.
+                    if let taskId = appState.activeTaskId, appState.isStreaming, !canSend {
+                        Button {
+                            Task { await appState.stopReply(taskId) }
+                        } label: {
+                            StopDisc()
+                        }
+                        .buttonStyle(.plain)
+                        .help("응답 중지")
+                    } else {
+                        Button {
+                            guard canSend else { return }
+                            send()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.ui(12, .bold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 30, height: 30)
+                                .background(canSend ? CodexTheme.send : CodexTheme.textMuted.opacity(0.45))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Send")
+                        .disabled(!canSend)
+                        .allowsHitTesting(canSend)
                     }
-                    .buttonStyle(.plain)
-                    .help("Send")
-                    .disabled(!canSend)
-                    .allowsHitTesting(canSend)
                 }
             }
             .padding(.horizontal, 14)
@@ -295,7 +307,6 @@ struct ChatView: View {
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(CodexTheme.border))
             .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
-            .opacity(appState.isStreaming ? 0.55 : 1)
             .chatContentColumn()
             .padding(.top, appState.composerBanner != nil ? 0 : 16)
             .padding(.bottom, 16)
@@ -322,10 +333,55 @@ struct ChatView: View {
         .disabled(appState.activeTask == nil || appState.isStreaming)
     }
 
-    /// 스트리밍·업로드 중에는 새 입력을 받지 않음
+    @ViewBuilder
+    private var queuePanel: some View {
+        if let taskId = appState.activeTaskId,
+           let queued = appState.queuedByTaskId[taskId], !queued.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(queued) { item in
+                    HStack(spacing: 8) {
+                        Text(item.text.isEmpty ? "첨부 \(item.files.count)개" : item.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        queueButton("arrow.uturn.left", help: "진행 중인 응답을 멈추고 이 메시지 보내기") {
+                            Task { await appState.sendQueuedNow(item.id, in: taskId) }
+                        }
+                        queueButton("trash", help: "대기열에서 삭제") {
+                            appState.removeQueued(item.id, from: taskId)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(CodexTheme.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                // Left over after Stop or a failed reply; nothing sends it on its own.
+                if !appState.sendingTaskIds.contains(taskId) {
+                    Button("대기열 보내기") {
+                        Task { await appState.sendQueuedNow(queued[0].id, in: taskId) }
+                    }
+                }
+            }
+            .font(.ui(12))
+            .foregroundStyle(CodexTheme.textSecondary)
+            .chatContentColumn()
+            .padding(.top, 8)
+        }
+    }
+
+    private func queueButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    /// 업로드 중에는 새 입력을 받지 않음. 응답 중 입력은 대기열로 간다.
     private var inputEnabled: Bool {
         appState.activeTask != nil
-            && !appState.isStreaming
             && !appState.isUploading
             && !appState.isCreatingTask
     }
@@ -371,7 +427,7 @@ struct ChatView: View {
                 event.modifierFlags.contains(.command)
                 && (event.charactersIgnoringModifiers == "v" || event.charactersIgnoringModifiers == "V")
             guard isPaste else { return event }
-            guard !state.isStreaming, !state.isUploading else { return event }
+            guard !state.isUploading else { return event }
             guard let image = Self.imageFromPasteboard() else { return event }
             Task { @MainActor in
                 await state.attachPastedImage(image)
@@ -529,6 +585,40 @@ private struct MessageActions: View {
         let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
         formatter.dateFormat = sameYear ? "M월 d일" : "yyyy년 M월 d일"
         return "\(formatter.string(from: date)) \(time)"
+    }
+}
+
+/// agent-skills `.chat-send-btn.is-waiting`: stop disc with a spinning progress ring.
+struct StopDisc: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Color.white)
+            .frame(width: 10, height: 10)
+            .frame(width: 30, height: 30)
+            .background(CodexTheme.send)
+            .clipShape(Circle())
+            .overlay {
+                // Driven by the clock, so view updates during streaming cannot stall it.
+                TimelineView(.animation) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate / 0.9
+                    Circle()
+                        .strokeBorder(
+                            AngularGradient(
+                                stops: [
+                                    .init(color: CodexTheme.send.opacity(0), location: 60 / 360),
+                                    .init(color: CodexTheme.send, location: 140 / 360),
+                                    .init(color: CodexTheme.send, location: 220 / 360),
+                                    .init(color: CodexTheme.send.opacity(0), location: 300 / 360),
+                                ],
+                                center: .center
+                            ),
+                            lineWidth: 2.5
+                        )
+                        .rotationEffect(.degrees(turn.truncatingRemainder(dividingBy: 1) * 360))
+                }
+                .padding(-3)
+                .allowsHitTesting(false)
+            }
     }
 }
 

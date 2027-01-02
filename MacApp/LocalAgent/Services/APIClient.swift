@@ -93,6 +93,11 @@ final class APIClient {
         try await post("/api/tasks/\(id)/compact", body: [:])
     }
 
+    func cancelTask(_ id: String) async throws {
+        struct Reply: Codable { var ok: Bool }
+        let _: Reply = try await post("/api/tasks/\(id)/cancel", body: [:])
+    }
+
     func createTask(
         title: String = "New task",
         modelName: String? = nil,

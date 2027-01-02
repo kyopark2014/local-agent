@@ -14,6 +14,8 @@ from application import task_store
 from application.task_store_persistence import flush_persist
 from application import chat
 from application.notification_queue import QueueNotificationSink
+# The agent modules import each other by top-level name; share that instance.
+import run_cancel
 from application.runtime_mode import run_agent
 
 logger = logging.getLogger("routes_chat")
@@ -315,6 +317,17 @@ def compact_task(task_id: str, request: Request):
         raise HTTPException(status_code=502, detail="Compact failed")
 
 
+@router.post("/{task_id}/cancel")
+def cancel_task_run(task_id: str, request: Request):
+    """Stop the running reply; the stream then ends with what was produced."""
+    user_id = require_user_id(request)
+    task = task_store.get_task_refreshing(task_id, user_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    run_cancel.request_cancel(task["runtime_session_id"])
+    return {"ok": True}
+
+
 @router.post("/{task_id}/chat")
 def chat_stream(task_id: str, body: ChatRequest, request: Request):
     user_id = require_user_id(request)
@@ -335,6 +348,8 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
         memoryEnabled=task["memory_enabled"],
     )
 
+    session_id = task["runtime_session_id"]
+    run_cancel.clear(session_id)
     task_store.add_message(task_id, "user", prompt, user_id=user_id, images=files)
 
     message_queue: queue.Queue = queue.Queue()
@@ -387,10 +402,12 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
                     )
                     break
 
+                # Answer Stop at once, even while a tool is still running.
+                if run_cancel.is_cancelled(session_id):
+                    break
+
                 try:
-                    item = message_queue.get(
-                        timeout=min(SSE_HEARTBEAT_INTERVAL_SECONDS, remaining)
-                    )
+                    item = message_queue.get(timeout=min(1.0, remaining))
                 except queue.Empty:
                     yield _sse_keepalive()
                     continue
@@ -447,6 +464,13 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
                 yield _sse_event({"type": "error", "data": result_holder["error"]})
                 yield _sse_event({"type": "done", "content": error_text, "images": []})
                 return
+
+            if run_cancel.is_cancelled(session_id):
+                # Let the worker finish first: it writes result_holder and the history.
+                worker.join(timeout=15)
+                _flush_text_segment(tool_events, streamed_text)
+                result_holder.pop("error", None)
+                result_holder["content"] = streamed_text or "응답을 중지했습니다."
 
             authoritative_final = (result_holder.get("content") or "").strip()
             final_content = authoritative_final or streamed_text
