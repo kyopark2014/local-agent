@@ -80,20 +80,34 @@ struct FileCards: View {
 
 private struct FileCard: View {
     let url: URL
+    @Environment(\.openWindow) private var openWindow
+
+    private func open() {
+        if MarkdownViewer.handles(url) {
+            openWindow(id: markdownWindowID, value: url)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable()
-                .frame(width: 28, height: 28)
-            Text(url.lastPathComponent)
-                .font(.ui(13, .medium))
-                .foregroundStyle(CodexTheme.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 12)
+            HStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable()
+                    .frame(width: 28, height: 28)
+                Text(url.lastPathComponent)
+                    .font(.ui(13, .medium))
+                    .foregroundStyle(CodexTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 12)
+            }
+            // The name opens the file too; scripts and apps only show in Finder.
+            .contentShape(Rectangle())
+            .onTapGesture { if FileReferences.canOpen(url) { open() } }
             if FileReferences.canOpen(url) {
-                Button("열기") { NSWorkspace.shared.open(url) }
+                Button("열기", action: open)
             }
             Button("Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }

@@ -85,6 +85,17 @@ struct LocalAgentApp: App {
             }
         }
 
+        WindowGroup("Markdown", id: markdownWindowID, for: URL.self) { $url in
+            if let url {
+                MarkdownViewer(url: url)
+                    .environmentObject(appState)
+                    .preferredColorScheme(appState.appearance.colorScheme)
+                    .id("\(url.path)-\(appState.appearance.rawValue)-\(appState.textScale)")
+                    .frame(minWidth: 480, minHeight: 360)
+            }
+        }
+        .defaultSize(width: 860, height: 760)
+
         Settings {
             AppSettingsView()
                 .environmentObject(appState)
